@@ -18,9 +18,9 @@ wrangler.jsonc:12:6  warning  CACHE is in the Wrangler config, but the code neve
 1 errors, 1 warnings
 ```
 
-It needs Node 22.19 or newer, a `tsconfig.json` next to the Wrangler config, and Wrangler 4.80 or
-newer. It uses the Wrangler your project already has, and brings its own TypeScript 7 without
-touching yours.
+It needs Node 22.19 or newer, Wrangler 4.80 or newer, and a `tsconfig.json` that includes your
+Worker: next to the Wrangler config, referenced from there, or closer to the Worker's main file. It
+uses the Wrangler your project already has, and brings its own TypeScript 7 without touching yours.
 
 ## Usage
 
@@ -45,11 +45,11 @@ npm ci
 npx flarestan workers/* --strict
 ```
 
-| Exit code | Meaning                                                          |
-| --------- | ---------------------------------------------------------------- |
-| 0         | passed                                                           |
-| 1         | problems found: errors, or also warnings with `--strict`         |
-| 2         | could not check, for example because there is no Wrangler config |
+| Exit code | Meaning                                                                   |
+| --------- | ------------------------------------------------------------------------- |
+| 0         | passed                                                                    |
+| 1         | problems found: errors, or also warnings with `--strict`                  |
+| 2         | could not check, for example because no `tsconfig.json` has the main file |
 
 `--format json` prints `{ errors, warnings, findings }`. Each finding has `rule`, `severity`,
 `message`, `file`, `line` and `column`.

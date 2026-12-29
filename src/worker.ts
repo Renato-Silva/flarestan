@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import {
   isCallExpression,
   isExportDeclaration,
@@ -9,7 +9,7 @@ import {
   type SourceFile,
   SyntaxKind,
 } from 'typescript/ast'
-import { API, type Checker } from 'typescript/sync'
+import { API, type Checker, type Project } from 'typescript/sync'
 import {
   unstable_convertConfigBindingsToStartWorkerBindings as configBindings,
   unstable_readConfig as readConfig,
@@ -45,24 +45,20 @@ export function withWorker<T>(dir: string, use: (worker: Worker) => T): T {
   const configPath = CONFIG_FILES.map((name) => join(root, name)).find(existsSync)
   if (!configPath) throw new Error(`No Wrangler config found in ${root}`)
 
-  const tsconfig = join(dirname(configPath), 'tsconfig.json')
-  if (!existsSync(tsconfig)) throw new Error(`No tsconfig.json found in ${root}`)
-
   const read = (env?: string) => readConfig({ config: configPath, env }, { hideWarnings: true })
   const config = read()
   const configs = [config, ...(config.definedEnvironments ?? []).map(read)]
 
   const api = new API()
   try {
-    const project = api.createSnapshot({ openProjects: [tsconfig] }).getConfiguredProject(tsconfig)
-    if (!project) throw new Error(`TypeScript could not open ${tsconfig}`)
-
-    const { program, checker } = project
+    const { program, checker } = openProject(api, root, config.main)
     const all = program
       .getSourceFileNames()
       .map((name) => program.getSourceFile(name))
       .filter((file) => file !== undefined)
       .filter((file) => !file.isDeclarationFile && !file.fileName.includes('/node_modules/'))
+
+    if (all.length === 0) throw new Error(`The tsconfig.json in ${root} has no files to check`)
 
     const main = all.find((file) => file.fileName === config.main)
     return use({
@@ -77,6 +73,45 @@ export function withWorker<T>(dir: string, use: (worker: Worker) => T): T {
   } finally {
     api.close()
   }
+}
+
+/**
+ * Opens the TypeScript project that `main` belongs to: the one in `root`, one it references, or the
+ * one closest to `main`. Fails if `main` is in none of them, because it would not be checked.
+ */
+function openProject(api: API, root: string, main: string | undefined): Project {
+  const queue = [join(root, 'tsconfig.json'), ...(main ? tsconfigsAbove(main, root) : [])]
+  const opened = new Map<string, Project>()
+  for (const tsconfig of queue) {
+    if (opened.has(tsconfig) || !existsSync(tsconfig)) continue
+    const project = api.createSnapshot({ openProjects: [tsconfig] }).getConfiguredProject(tsconfig)
+    if (!project) throw new Error(`TypeScript could not open ${tsconfig}`)
+    if (main && project.program.getSourceFile(main)) return project
+
+    opened.set(tsconfig, project)
+    for (const { path } of project.program.getProjectReferences() ?? []) {
+      queue.push(path.endsWith('.json') ? path : join(path, 'tsconfig.json'))
+    }
+  }
+
+  const [first] = opened.values()
+  if (!first) throw new Error(`No tsconfig.json found in ${root}`)
+  // Plain JavaScript or a build output does not have to be in a project.
+  if (main && /\.[cm]?tsx?$/.test(main) && existsSync(main)) {
+    throw new Error(
+      `${relative(root, main)} is not in any tsconfig.json of ${root}, so it cannot be checked`,
+    )
+  }
+  return first
+}
+
+/** Every place between `file` and `root` where a tsconfig.json can be, the closest first. */
+function tsconfigsAbove(file: string, root: string): string[] {
+  const found: string[] = []
+  for (let dir = dirname(file); dir.startsWith(`${root}${sep}`); dir = dirname(dir)) {
+    found.push(join(dir, 'tsconfig.json'))
+  }
+  return found
 }
 
 function bindingNames(config: Unstable_Config): string[] {
