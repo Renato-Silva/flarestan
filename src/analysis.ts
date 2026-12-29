@@ -164,6 +164,12 @@ export function isRequestData(node: Node, checker: Checker, seen = new Set<Node>
   return found
 }
 
+/** Whether a value is stored in a `WeakMap` under the request itself, so only that one can find it. */
+export function isKeptPerRequest(write: GlobalWrite, checker: Checker): boolean {
+  if (!write.key || typeName(write.root, checker) !== 'WeakMap') return false
+  return isRequest(write.key, checker) && isRequestData(write.key, checker)
+}
+
 function isRequest(node: Node, checker: Checker): boolean {
   return REQUEST_TYPES.has(typeName(node, checker) ?? '')
 }

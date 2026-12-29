@@ -7,11 +7,11 @@ import { selectRules } from '../src/rules/index.ts'
 // Each fixture marks the lines its rule has to report. Every other line has to stay quiet.
 it.each([
   ['request-data-in-global', 'globals', 7],
-  ['shared-io-object', 'shared-io', 5],
+  ['shared-io-object', 'shared-io', 6],
   ['shared-promise', 'shared-promise', 3],
   ['global-scope-io', 'global-scope', 6],
   ['immutable-headers', 'headers', 7],
-  ['sql-interpolation', 'sql', 5],
+  ['sql-interpolation', 'sql', 10],
 ])('%s reports exactly the lines marked BAD', (rule, fixture, count) => {
   const folder = join(import.meta.dirname, 'fixtures', fixture)
   const lines = readFileSync(join(folder, 'src/index.ts'), 'utf8').split('\n')

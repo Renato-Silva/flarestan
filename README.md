@@ -139,8 +139,8 @@ binding, the cache or `Response.redirect()`. The types allow it, the runtime thr
 ### `sql-interpolation`
 
 Request data is put into the text of a D1 or Durable Object SQL query instead of being bound.
-Numbers, fixed choices and lists of `?` are fine. Like `request-data-in-global`, it does not follow
-data through the parameters of your own functions.
+Numbers, fixed choices, lists of `?` and values checked against a fixed list are fine. Like
+`request-data-in-global`, it does not follow data through the parameters of your own functions.
 
 ### `secret-in-vars`
 
