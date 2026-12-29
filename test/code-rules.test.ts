@@ -11,7 +11,7 @@ it.each([
   ['shared-promise', 'shared-promise', 3],
   ['global-scope-io', 'global-scope', 6],
   ['immutable-headers', 'headers', 7],
-  ['sql-interpolation', 'sql', 10],
+  ['sql-interpolation', 'sql', 19],
 ])('%s reports exactly the lines marked BAD', (rule, fixture, count) => {
   const folder = join(import.meta.dirname, 'fixtures', fixture)
   const lines = readFileSync(join(folder, 'src/index.ts'), 'utf8').split('\n')

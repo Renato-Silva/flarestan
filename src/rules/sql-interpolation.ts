@@ -1,18 +1,28 @@
 import {
   type Identifier,
+  isArrayLiteralExpression,
   isArrowFunction,
   isAsExpression,
   isBinaryExpression,
+  isBindingElement,
   isBlock,
   isCallExpression,
   isConditionalExpression,
   isElementAccessExpression,
+  isFunctionDeclaration,
+  isFunctionExpression,
   isFunctionLike,
   isIdentifier,
   isIfStatement,
+  isObjectBindingPattern,
+  isObjectLiteralExpression,
   isPrefixUnaryExpression,
   isPropertyAccessExpression,
+  isPropertyAssignment,
   isReturnStatement,
+  isShorthandPropertyAssignment,
+  isSpreadAssignment,
+  isSpreadElement,
   isTemplateExpression,
   isThrowStatement,
   isVariableDeclaration,
@@ -21,6 +31,7 @@ import {
 } from 'typescript/ast'
 import { type Checker, type Type, TypeFlags } from 'typescript/sync'
 import {
+  assignmentsTo,
   declarationOf,
   initializerOf,
   isReassigned,
@@ -48,8 +59,7 @@ export const sqlInterpolation: Rule = {
     const { checker } = worker
     visitAll(worker, (node, file) => {
       const query = readQuery(node, checker)
-      const part = query && insertedParts(query, checker).find((p) => isUnsafe(p, checker))
-      if (!part) return
+      if (!query || !isUnsafeQuery(query, checker)) return
       findings.push({
         rule: name,
         severity: 'error',
@@ -69,25 +79,80 @@ function readQuery(node: Node, checker: Checker): Node | undefined {
   return node.arguments[0]
 }
 
-/** What is put between the fixed parts of a string, following local variables. */
-function insertedParts(query: Node, checker: Checker): Node[] {
+/**
+ * Whether request data is put into the text of a query. A query that comes from somewhere else as a
+ * whole, such as `buildQuery(url)`, is not reported: there is no way to know what is in it.
+ */
+function isUnsafeQuery(query: Node, checker: Checker): boolean {
   const node = unwrap(query)
-  if (isTemplateExpression(node)) return node.templateSpans.map((span) => span.expression)
-  if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.PlusToken) {
-    return [node.left, node.right].flatMap((side) => {
-      const parts = insertedParts(side, checker)
-      return parts.length > 0 ? parts : [side]
-    })
+  if (isConditionalExpression(node)) {
+    return isUnsafeQuery(node.whenTrue, checker) || isUnsafeQuery(node.whenFalse, checker)
   }
   if (isIdentifier(node)) {
     const declaration = declarationOf(node, checker)
-    const value = declaration && initializerOf(declaration)
-    return value ? insertedParts(value, checker) : []
+    const first = declaration && initializerOf(declaration)
+    const { replaced, added } = laterValues(node, checker)
+    return (
+      [...(first ? [first] : []), ...replaced].some((value) => isUnsafeQuery(value, checker)) ||
+      added.some((value) => isUnsafe(value, checker))
+    )
+  }
+  return insertedParts(node, checker).some((part) => isUnsafe(part, checker))
+}
+
+/** The parts that a text, or a list that becomes one, is put together from. */
+function insertedParts(node: Node, checker: Checker): readonly Node[] {
+  if (isTemplateExpression(node)) return node.templateSpans.map((span) => span.expression)
+  if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.PlusToken) {
+    return [node.left, node.right]
+  }
+  if (isArrayLiteralExpression(node)) {
+    return node.elements.map((item) => (isSpreadElement(item) ? item.expression : item))
+  }
+  if (isCallExpression(node) && isPropertyAccessExpression(node.expression)) {
+    const { expression: object, name: method } = node.expression
+    if (method.text === 'join') return [object, ...node.arguments]
+    const type = method.text === 'concat' && checker.getTypeAtLocation(object)
+    if (type && type.flags & TypeFlags.StringLike) return [object, ...node.arguments]
   }
   return []
 }
 
-function isUnsafe(part: Node, checker: Checker): boolean {
+/** What a variable gets between its declaration and `use`: `x = value`, `x += value`, `x.push(value)`. */
+function laterValues(use: Identifier, checker: Checker): { replaced: Node[]; added: Node[] } {
+  const replaced: Node[] = []
+  const added: Node[] = []
+  const declaration = declarationOf(use, checker)
+  if (!declaration || declaration.getSourceFile() !== use.getSourceFile())
+    return { replaced, added }
+
+  for (const assignment of assignmentsTo(declaration, use.text, checker)) {
+    if (assignment.end > use.pos) continue
+    const isAdded = assignment.operatorToken.kind === SyntaxKind.PlusEqualsToken
+    const list = isAdded ? added : replaced
+    list.push(assignment.right)
+  }
+
+  const visit = (node: Node): void => {
+    if (node.pos >= use.pos) return
+    if (
+      isCallExpression(node) &&
+      node.end <= use.pos &&
+      isPropertyAccessExpression(node.expression) &&
+      /^(push|unshift)$/.test(node.expression.name.text) &&
+      isIdentifier(node.expression.expression) &&
+      declarationOf(node.expression.expression, checker) === declaration
+    ) {
+      added.push(...node.arguments)
+    }
+    node.forEachChild(visit)
+  }
+  visit(use.getSourceFile())
+  return { replaced, added }
+}
+
+/** @param sources Parameters that are known to get request data. */
+function isUnsafe(part: Node, checker: Checker, sources: ReadonlySet<Node> = new Set()): boolean {
   const node = unwrap(part)
   const type = checker.getTypeAtLocation(node)
   if (type && isHarmless(type)) return false
@@ -95,23 +160,98 @@ function isUnsafe(part: Node, checker: Checker): boolean {
 
   // `COLUMNS[sort]` and `COLUMNS.get(sort)`: the request picks a value, but is not in it.
   const source = lookupSource(node, checker)
-  if (source) return isRequestData(source, checker)
+  if (source) return isRequestData(source, checker, sources)
   if (isBinaryExpression(node) && FALLBACKS.has(node.operatorToken.kind)) {
-    return isUnsafe(node.left, checker) || isUnsafe(node.right, checker)
+    return isUnsafe(node.left, checker, sources) || isUnsafe(node.right, checker, sources)
   }
 
   // `search ? ' AND code LIKE ?' : ''`: the request picks the text, but is not in it.
   if (isConditionalExpression(node)) {
-    return isUnsafe(node.whenTrue, checker) || isUnsafe(node.whenFalse, checker)
+    return isUnsafe(node.whenTrue, checker, sources) || isUnsafe(node.whenFalse, checker, sources)
   }
   if (isIdentifier(node)) {
+    const { replaced, added } = laterValues(node, checker)
+    if ([...replaced, ...added].some((value) => isUnsafe(value, checker, sources))) return true
     const declaration = declarationOf(node, checker)
     const value = declaration && isVariableDeclaration(declaration) && declaration.initializer
-    if (value) return isUnsafe(value, checker)
+    if (value) return isUnsafe(value, checker, sources)
   }
+  if (isPlaceholderList(node)) return false
   const parts = insertedParts(node, checker)
-  if (parts.length > 0) return parts.some((p) => isUnsafe(p, checker))
-  return !isPlaceholderList(node) && isRequestData(node, checker)
+  if (parts.length > 0) return parts.some((p) => isUnsafe(p, checker, sources))
+  if (!isRequestData(node, checker, sources)) return false
+
+  // `filter(url).sql`: look at how our own function makes it, if that is possible.
+  const made = returnedProperty(node, checker)
+  if (!made || made.parameters.some((parameter) => sources.has(parameter))) return true
+  const all = new Set([...sources, ...made.parameters])
+  return made.values.some((value) => isUnsafe(value, checker, all))
+}
+
+/**
+ * For `x.sql` or `const { sql } = x`, where `x` comes from a function in this project that returns
+ * object literals: what those have as `sql`, and the parameters of the function.
+ */
+function returnedProperty(
+  node: Node,
+  checker: Checker,
+): { values: Node[]; parameters: readonly Node[] } | undefined {
+  const read = readProperty(node, checker)
+  const call = read && unwrap(read.object)
+  if (!call || !isCallExpression(call)) return undefined
+
+  const callee = declarationOf(call.expression, checker)
+  const fn = callee && isVariableDeclaration(callee) ? callee.initializer : callee
+  if (!fn || !(isFunctionDeclaration(fn) || isFunctionExpression(fn) || isArrowFunction(fn))) {
+    return undefined
+  }
+  if (!fn.body) return undefined
+
+  const values: Node[] = []
+  for (const returned of returnedValues(fn.body)) {
+    if (returned.kind === SyntaxKind.NullKeyword) continue
+    if (!isObjectLiteralExpression(returned)) return undefined
+    if (returned.properties.some(isSpreadAssignment)) return undefined // may replace it
+    const member = returned.properties.find(
+      (p) => !isSpreadAssignment(p) && p.name && isIdentifier(p.name) && p.name.text === read.name,
+    )
+    if (member && isPropertyAssignment(member)) values.push(member.initializer)
+    else if (member && isShorthandPropertyAssignment(member)) values.push(member.name)
+    else return undefined
+  }
+  return values.length > 0 ? { values, parameters: fn.parameters } : undefined
+}
+
+/** The property that `x.name`, or a variable from `const { name } = x`, gets, and the value of `x`. */
+function readProperty(node: Node, checker: Checker): { object: Node; name: string } | undefined {
+  if (isPropertyAccessExpression(node)) {
+    const object = unwrap(node.expression)
+    if (!isIdentifier(object)) return { object, name: node.name.text }
+    const declaration = declarationOf(object, checker)
+    if (!declaration || !isVariableDeclaration(declaration)) return undefined
+    if (isReassigned(declaration, object.text, checker)) return undefined
+    return declaration.initializer && { object: declaration.initializer, name: node.name.text }
+  }
+  const declaration = isIdentifier(node) ? declarationOf(node, checker) : undefined
+  if (!declaration || !isBindingElement(declaration)) return undefined
+  const variable = declaration.parent.parent
+  const key = declaration.propertyName ?? declaration.name
+  if (!isVariableDeclaration(variable) || !variable.initializer) return undefined
+  if (!isObjectBindingPattern(declaration.parent) || !key || !isIdentifier(key)) return undefined
+  return { object: variable.initializer, name: key.text }
+}
+
+/** What a function returns: the expression of an arrow function, or that of each `return`. */
+function returnedValues(body: Node): Node[] {
+  if (!isBlock(body)) return [unwrap(body)]
+  const values: Node[] = []
+  const visit = (node: Node): void => {
+    if (isFunctionLike(node)) return
+    if (isReturnStatement(node) && node.expression) values.push(unwrap(node.expression))
+    node.forEachChild(visit)
+  }
+  visit(body)
+  return values
 }
 
 /** What a value is looked up in: `x` in `x[key]`, or in `x.get(key)` if it is a `Map`. */
