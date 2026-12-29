@@ -9,6 +9,7 @@ import { sharedPromise } from './shared-promise.ts'
 import { sqlInterpolation } from './sql-interpolation.ts'
 import { uncheckedMain } from './unchecked-main.ts'
 import { undeclaredBinding } from './undeclared-binding.ts'
+import { unfinishedWork } from './unfinished-work.ts'
 import { unusedBinding } from './unused-binding.ts'
 
 /** Every rule, in the order they run. */
@@ -21,6 +22,7 @@ export const rules: Rule[] = [
   requestDataInGlobal,
   sharedIoObject,
   sharedPromise,
+  unfinishedWork,
   globalScopeIo,
   immutableHeaders,
   sqlInterpolation,

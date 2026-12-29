@@ -175,6 +175,26 @@ jobs.set(key, job)
 ctx.waitUntil(job.catch(() => jobs.delete(key))) // keeps this request alive until it is done
 ```
 
+### `unfinished-work`
+
+Nothing waits for a promise, so what it does can be cut off when the response is sent: the log line or
+the email never happens, and there is no error. Always a warning.
+
+```ts
+sendEmail(user) // warning
+void sendEmail(user) // warning
+sendEmail(user).catch(console.error) // warning
+users.forEach(async (user) => sendEmail(user)) // warning
+
+ctx.waitUntil(sendEmail(user)) // goes on after the response
+```
+
+Writing to a stream is fine, because that goes on while the response is sent. So is code in the class
+of a Durable Object or Workflow.
+
+Limits: a promise in a variable is not followed. A function outside the class that only a Durable
+Object calls is reported too.
+
 ### `global-scope-io`
 
 `fetch()`, timers, cryptographic random values, the cache, `Response.redirect()`, or a `Response`

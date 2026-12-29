@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+Added:
+
+- `unfinished-work`: warns about a promise that nothing waits for, also with `void` or `.catch()`. The
+  runtime cuts that work off when the response is sent. With `--strict`, this can make a pipeline fail
+  that passed with 0.2.0.
+
 ## 0.2.0
 
 These can make a pipeline fail that passed with 0.1.0:

@@ -9,6 +9,7 @@ it.each([
   ['request-data-in-global', 'globals', 13],
   ['shared-io-object', 'shared-io', 6],
   ['shared-promise', 'shared-promise', 3],
+  ['unfinished-work', 'unfinished', 10],
   ['global-scope-io', 'global-scope', 10],
   ['immutable-headers', 'headers', 10],
   ['sql-interpolation', 'sql', 19],
