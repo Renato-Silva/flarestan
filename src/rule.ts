@@ -25,15 +25,21 @@ export function placeOf(node: Node, file: SourceFile): Place {
   return { file: file.fileName, line: start.line + 1, column: start.character + 1 }
 }
 
-/** Where the Wrangler config first says `text`, or its start if it does not. */
-export function placeInConfig(text: string, worker: Worker): Place {
-  // In quotes first: `DB` is also a part of `"USERS_DB"`. TOML keys have no quotes.
-  const quoted = worker.configText.indexOf(`"${text}"`)
-  const index = quoted >= 0 ? quoted + 1 : worker.configText.indexOf(text)
-  const before = worker.configText.slice(0, Math.max(0, index))
-  const lines = before.split('\n')
+/** Where the config first says `text`, or its start if it does not. */
+export function placeInConfig(text: string, { config }: Worker): Place {
+  // Comment lines are blanked, because they may mention it too.
+  const source = config.text.replace(/^[ \t]*(\/\/|#).*/gm, (line) => ' '.repeat(line.length))
+  const word = text.replace(/[^\w\s]/g, '\\$&')
+  const patterns = [
+    // The key itself in TypeScript, then in quotes: `DB` is also a part of `"USERS_DB"`.
+    ...(config.path.endsWith('.ts') ? [`(?<![\\w$.])${word}(?=["']?\\s*:)`] : []),
+    `(?<=")${word}(?=")`,
+    `(?<![\\w$])${word}(?![\\w$])`,
+  ]
+  const index = patterns.map((p) => source.search(new RegExp(p))).find((i) => i >= 0) ?? 0
+  const lines = source.slice(0, index).split('\n')
   return {
-    file: worker.configPath,
+    file: config.path,
     line: lines.length,
     column: (lines.at(-1)?.length ?? 0) + 1,
   }

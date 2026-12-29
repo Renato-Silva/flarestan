@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import {
   isCallExpression,
   isExportDeclaration,
@@ -9,23 +9,13 @@ import {
   type SourceFile,
   SyntaxKind,
 } from 'typescript/ast'
-import { API, type Checker } from 'typescript/sync'
-import {
-  unstable_convertConfigBindingsToStartWorkerBindings as configBindings,
-  unstable_readConfig as readConfig,
-  type Unstable_Config,
-} from 'wrangler'
+import { API, type Checker, type Project } from 'typescript/sync'
+import { type Config, loadConfig } from './config.ts'
 
-/** What the rules see: the Wrangler config and the typed source code together. */
+/** What the rules see: the config and the typed source code together. */
 export interface Worker {
-  configPath: string
-  configText: string
-  /** The top-level config, then one for each named environment. */
-  configs: Unstable_Config[]
-  /**
-   * Every name the config puts on `env`: bindings, vars and required secrets, from the top level
-   * and from every named environment.
-   */
+  config: Config
+  /** Every name that any variant of the config puts on `env`. */
   bindings: Set<string>
   /** The file the config calls `main`, if it is part of the TypeScript project. */
   main: SourceFile | undefined
@@ -37,39 +27,36 @@ export interface Worker {
   checker: Checker
 }
 
-const CONFIG_FILES = ['wrangler.json', 'wrangler.jsonc', 'wrangler.toml']
-
-/** Loads the Worker in `dir` and runs `use` on it. The compiler process is closed afterwards. */
-export function withWorker<T>(dir: string, use: (worker: Worker) => T): T {
+/**
+ * Loads the Worker in `dir` and runs `use` on it. The compiler process is closed afterwards.
+ *
+ * @param modes More modes to evaluate `cloudflare.config.ts` with.
+ */
+export async function withWorker<T>(
+  dir: string,
+  use: (worker: Worker) => T,
+  modes: string[] = [],
+): Promise<T> {
   const root = resolve(dir)
-  const configPath = CONFIG_FILES.map((name) => join(root, name)).find(existsSync)
-  if (!configPath) throw new Error(`No Wrangler config found in ${root}`)
-
-  const tsconfig = join(dirname(configPath), 'tsconfig.json')
-  if (!existsSync(tsconfig)) throw new Error(`No tsconfig.json found in ${root}`)
-
-  const read = (env?: string) => readConfig({ config: configPath, env }, { hideWarnings: true })
-  const config = read()
-  const configs = [config, ...(config.definedEnvironments ?? []).map(read)]
+  const config = await loadConfig(root, modes)
+  const mainPath = config.variants[0]?.main
 
   const api = new API()
   try {
-    const project = api.createSnapshot({ openProjects: [tsconfig] }).getConfiguredProject(tsconfig)
-    if (!project) throw new Error(`TypeScript could not open ${tsconfig}`)
-
-    const { program, checker } = project
+    const { program, checker } = openProject(api, root, mainPath)
     const all = program
       .getSourceFileNames()
       .map((name) => program.getSourceFile(name))
       .filter((file) => file !== undefined)
       .filter((file) => !file.isDeclarationFile && !file.fileName.includes('/node_modules/'))
+      .filter((file) => file.fileName !== config.path)
 
-    const main = all.find((file) => file.fileName === config.main)
+    if (all.length === 0) throw new Error(`The tsconfig.json in ${root} has no files to check`)
+
+    const main = all.find((file) => file.fileName === mainPath)
     return use({
-      configPath,
-      configText: readFileSync(configPath, 'utf8'),
-      configs,
-      bindings: new Set(configs.flatMap(bindingNames)),
+      config,
+      bindings: new Set(config.variants.flatMap((variant) => variant.bindings)),
       main,
       files: main ? all.filter(importedFrom(main, checker)) : all,
       checker,
@@ -79,12 +66,43 @@ export function withWorker<T>(dir: string, use: (worker: Worker) => T): T {
   }
 }
 
-function bindingNames(config: Unstable_Config): string[] {
-  return [
-    ...Object.keys(configBindings(config) ?? {}),
-    ...Object.keys(config.vars),
-    ...(config.secrets?.required ?? []),
-  ]
+/**
+ * Opens the TypeScript project that `main` belongs to: the one in `root`, one it references, or the
+ * one closest to `main`. Fails if `main` is in none of them, because it would not be checked.
+ */
+function openProject(api: API, root: string, main: string | undefined): Project {
+  const queue = [join(root, 'tsconfig.json'), ...(main ? tsconfigsAbove(main, root) : [])]
+  const opened = new Map<string, Project>()
+  for (const tsconfig of queue) {
+    if (opened.has(tsconfig) || !existsSync(tsconfig)) continue
+    const project = api.createSnapshot({ openProjects: [tsconfig] }).getConfiguredProject(tsconfig)
+    if (!project) throw new Error(`TypeScript could not open ${tsconfig}`)
+    if (main && project.program.getSourceFile(main)) return project
+
+    opened.set(tsconfig, project)
+    for (const { path } of project.program.getProjectReferences() ?? []) {
+      queue.push(path.endsWith('.json') ? path : join(path, 'tsconfig.json'))
+    }
+  }
+
+  const [first] = opened.values()
+  if (!first) throw new Error(`No tsconfig.json found in ${root}`)
+  // A build output does not have to be in a project. For other JavaScript, see `unchecked-main`.
+  if (main && /\.[cm]?tsx?$/.test(main) && existsSync(main)) {
+    throw new Error(
+      `${relative(root, main)} is not in any tsconfig.json of ${root}, so it cannot be checked`,
+    )
+  }
+  return first
+}
+
+/** Every place between `file` and `root` where a tsconfig.json can be, the closest first. */
+function tsconfigsAbove(file: string, root: string): string[] {
+  const found: string[] = []
+  for (let dir = dirname(file); dir.startsWith(`${root}${sep}`); dir = dirname(dir)) {
+    found.push(join(dir, 'tsconfig.json'))
+  }
+  return found
 }
 
 /** Tells whether `main` imports a file, directly or through other files. */

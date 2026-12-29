@@ -12,7 +12,7 @@ export const secretInVars: Rule = {
   name,
   check(worker): Finding[] {
     const findings = new Map<string, Finding>()
-    for (const { vars } of worker.configs) {
+    for (const { vars } of worker.config.variants) {
       for (const [key, value] of Object.entries(vars)) {
         if (typeof value !== 'string' || value === '') continue
         const named = SECRET_NAME.test(key) && !PUBLIC_NAME.test(key)
@@ -20,7 +20,7 @@ export const secretInVars: Rule = {
         findings.set(key, {
           rule: name,
           severity: 'warning',
-          message: `The var ${key} looks like a secret, and vars are plain text. Use: wrangler secret put ${key}`,
+          message: `The var ${key} looks like a secret, and vars are plain text. ${worker.config.secretAdvice.replaceVar(key)}`,
           ...placeInConfig(key, worker),
         })
       }

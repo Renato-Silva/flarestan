@@ -5,6 +5,13 @@ let config: string | null = null
 const state: Record<string, unknown> = {}
 const cache = new Map<string, unknown>()
 const log: string[] = []
+const seen = new Set<string>()
+const handled = new WeakSet<Request>()
+
+class Store {
+  static user: string | null = null
+  user: string | null = null
+}
 
 const load = async (from: string) => from
 
@@ -21,6 +28,12 @@ export default {
     shared.user = pathname // BAD error
     cache.set('last', url) // BAD error
     log.push(pathname) // BAD warning
+    seen.add(token ?? '') // BAD warning
+    Object.assign(state, { token }) // BAD error
+    ;({ token: user } = { token }) // BAD error
+    ;[config] = [token] // BAD error
+    ;(globalThis as any).user = token // BAD error
+    Store.user = token // BAD error
 
     // One value for everyone, or one entry per key.
     config ??= await load('config')
@@ -32,5 +45,11 @@ export default {
     // Not global.
     let local = token
     local = pathname
+    ;[local] = [token]
+    handled.add(request)
+    const merged = Object.assign({}, state, { token })
+    new Set<string>().add(pathname)
+    const store = new Store()
+    store.user = merged.token
   },
 }

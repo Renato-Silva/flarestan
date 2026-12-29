@@ -6,7 +6,7 @@ import {
   type Node,
 } from 'typescript/ast'
 import type { Checker, Type } from 'typescript/sync'
-import { readGlobalWrite } from '../analysis.ts'
+import { isKeptPerRequest, readGlobalWrite } from '../analysis.ts'
 import { type Finding, placeOf, type Rule, visitAll } from '../rule.ts'
 import { hasEmptyBody } from './global-scope-io.ts'
 
@@ -24,7 +24,7 @@ export const sharedIoObject: Rule = {
     const findings: Finding[] = []
     visitAll(worker, (node, file) => {
       const write = readGlobalWrite(node, worker.checker)
-      if (!write) return
+      if (!write || isKeptPerRequest(write, worker.checker)) return
       const type = write.values.map((value) => ioType(value, worker.checker)).find(Boolean)
       if (!type) return
       findings.push({

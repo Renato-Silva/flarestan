@@ -1,7 +1,11 @@
 import {
+  isArrowFunction,
   isCallExpression,
+  isFunctionExpression,
   isFunctionLike,
+  isIdentifier,
   isNewExpression,
+  isParenthesizedExpression,
   isPropertyAccessExpression,
   isPropertyDeclaration,
   type NewExpression,
@@ -50,11 +54,19 @@ export const globalScopeIo: Rule = {
 
 /** Function bodies, and the fields of a class that only exist once there is an instance. */
 function runsLater(node: Node): boolean {
-  if (isFunctionLike(node)) return true
+  if (isFunctionLike(node)) return !isCalledAtOnce(node)
   return (
     isPropertyDeclaration(node) &&
     !node.modifiers?.some((modifier) => modifier.kind === SyntaxKind.StaticKeyword)
   )
+}
+
+/** `(() => { ... })()`. A generator only runs once something reads from it. */
+function isCalledAtOnce(fn: Node): boolean {
+  if (!isArrowFunction(fn) && !(isFunctionExpression(fn) && !fn.asteriskToken)) return false
+  let callee: Node = fn
+  while (isParenthesizedExpression(callee.parent)) callee = callee.parent
+  return isCallExpression(callee.parent) && callee.parent.expression === callee
 }
 
 function forbidden(node: Node, checker: Checker): string | undefined {
@@ -70,6 +82,11 @@ function forbidden(node: Node, checker: Checker): string | undefined {
 
   if (isPropertyAccessExpression(callee)) {
     const method = callee.name.text
+    // Not `Response.error()`, which the runtime allows.
+    const makesResponse = method === 'json' || method === 'redirect'
+    if (makesResponse && isRuntimeGlobal(callee.expression, 'Response', checker)) {
+      return `Response.${method}()`
+    }
     const owners = Object.keys(METHODS).filter((type) => METHODS[type]?.includes(method))
     if (owners.length > 0 && owners.includes(typeName(callee.expression, checker) ?? '')) {
       return `${method}()`
@@ -81,5 +98,6 @@ function forbidden(node: Node, checker: Checker): string | undefined {
 /** `new Response()` and `new Response(null, ...)` have nothing to read, so they are safe to share. */
 export function hasEmptyBody(node: NewExpression): boolean {
   const body = node.arguments?.[0]
-  return !body || body.kind === SyntaxKind.NullKeyword
+  if (!body || body.kind === SyntaxKind.NullKeyword) return true
+  return isIdentifier(body) && body.text === 'undefined'
 }

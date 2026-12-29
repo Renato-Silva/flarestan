@@ -6,7 +6,7 @@ import {
   type Node,
 } from 'typescript/ast'
 import type { Checker, Type } from 'typescript/sync'
-import { declarationOf, initializerOf, readGlobalWrite } from '../analysis.ts'
+import { declarationOf, initializerOf, isKeptPerRequest, readGlobalWrite } from '../analysis.ts'
 import { type Finding, placeOf, type Rule, visitAll } from '../rule.ts'
 import { ioType } from './shared-io-object.ts'
 
@@ -35,7 +35,7 @@ export const sharedPromise: Rule = {
         // shared-io-object reports a promise of a response: waitUntil does not help there.
         return type && isPromise(type, checker) && !ioType(value, checker)
       })
-      if (!write || !promise) return
+      if (!write || !promise || isKeptPerRequest(write, checker)) return
 
       // Passed to waitUntil: the stored variable, or the global itself in `ready ??= load()`. Not a
       // map it is stored in: that says nothing about this promise.

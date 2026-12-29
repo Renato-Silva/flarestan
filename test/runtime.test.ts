@@ -82,6 +82,9 @@ it.concurrent.each([
   'setInterval(() => {}, 1000)',
   "const r = new Response('body')",
   'class A { static id = crypto.randomUUID() }',
+  'const r = Response.json({})',
+  "const r = Response.redirect('http://a/')",
+  'const id = (() => crypto.randomUUID())()',
 ])('global-scope-io: %s stops the Worker from starting', async (code) => {
   expect(await run(code, ok)).toEqual(['did not start'])
 })
@@ -95,18 +98,24 @@ it.concurrent.each(["fetch('http://a')", "caches.default.match('http://a')"])(
   },
 )
 
-it.concurrent.each(['Date.now()', 'Math.random()', 'new Response(null)'])(
-  'global-scope-io: %s is allowed',
-  async (code) => {
-    expect(await run(`const x = ${code}`, ok)).toEqual(['200 ok'])
-  },
-)
+it.concurrent.each([
+  'Date.now()',
+  'Math.random()',
+  'new Response(null)',
+  "new Response(null, { status: 302, headers: { location: 'http://a/' } })",
+  'Response.error()',
+  'new Response(undefined)',
+  '(function* () { yield crypto.randomUUID() })()',
+])('global-scope-io: %s is allowed', async (code) => {
+  expect(await run(`const x = ${code}`, ok)).toEqual(['200 ok'])
+})
 
 it.concurrent.each([
   ['the incoming request', 'const r = request'],
   ['a fetched response', "const r = await fetch('http://a')"],
   ['its clone', "const r = (await fetch('http://a')).clone()"],
   ['a response from a binding', "const r = await env.API.fetch('http://a')"],
+  ['a variable with its headers', 'const { headers } = request; const r = { headers }'],
   ['a redirect', "const r = Response.redirect('http://a/')"],
 ])('immutable-headers: changing %s throws', async (_name, code) => {
   const [result] = await run('', `${code}; r.headers.set('x', '1'); ${ok}`)

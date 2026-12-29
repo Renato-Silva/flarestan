@@ -7,6 +7,8 @@ let text: string | undefined
 let pendingText: Promise<string> | undefined
 const cache = new Map<string, Response>()
 const texts = new Map<string, string>()
+const perRequest = new WeakMap<Request, Response>()
+const SHARED_KEY = new Request('https://example.com')
 
 export default {
   async fetch(request: Request): Promise<Response> {
@@ -17,6 +19,9 @@ export default {
     entry = { response, at: Date.now() } // BAD error
     cache.set(request.url, response) // BAD error
 
+    perRequest.set(SHARED_KEY, response) // BAD error
+
+    perRequest.set(request, response)
     empty = new Response(null, { status: 404 })
     text = await response.text()
     pendingText = fetch('https://example.com').then((r) => r.text())

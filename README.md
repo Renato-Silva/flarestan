@@ -1,7 +1,8 @@
 # Flarestan
 
 Static analysis that understands Cloudflare Workers. It reads your code, its types and your
-Wrangler config together, and reports where they disagree.
+config together, and reports where they disagree. The config can be `cloudflare.config.ts` or a
+Wrangler file.
 
 Unofficial project, not affiliated with Cloudflare. It is new and built with the help of AI: check
 what it reports before you act on it, and [open an issue](https://github.com/Renato-Silva/flarestan/issues)
@@ -14,13 +15,15 @@ npx flarestan
 
 ```
 src/index.ts:43:5  error  A Response is stored in the global "last". Its body can only be read by the request that made it: store the text or bytes instead  (shared-io-object)
-wrangler.jsonc:12:6  warning  CACHE is in the Wrangler config, but the code never uses it  (unused-binding)
-1 errors, 1 warnings
+wrangler.jsonc:12:6  warning  CACHE is in wrangler.jsonc, but the code never uses it  (unused-binding)
+1 error, 1 warning
 ```
 
-It needs Node 22.19 or newer, a `tsconfig.json` next to the Wrangler config, and Wrangler 4.80 or
-newer. It uses the Wrangler your project already has, and brings its own TypeScript 7 without
-touching yours.
+It needs Node 22.19 or newer, and a `tsconfig.json` that includes your Worker: next to the config,
+referenced from there, or closer to the Worker's main file. To read the config, it uses what your
+project already has: `cf` 1.0 or newer for `cloudflare.config.ts`, or Wrangler 4.80 or newer for
+`wrangler.json`, `wrangler.jsonc` and `wrangler.toml`. It brings its own TypeScript 7 without touching
+yours.
 
 ## Usage
 
@@ -30,10 +33,25 @@ flarestan [folder...] [options]
   -r, --rule <name>    Run only this rule. Can be repeated
       --format <name>  text (default) or json
       --strict         Fail on warnings too
+  -m, --mode <name>    Also evaluate cloudflare.config.ts with this mode. Can be repeated
+  -h, --help           Show this help
+  -v, --version        Show the version
 ```
 
 Flarestan never runs your Worker. Every rule reads the code, the types and the config, so it needs
 no secrets, no network and no Cloudflare account.
+
+### `cloudflare.config.ts`
+
+This config is a program, so Flarestan runs it, like `cf` does. It still never runs your Worker. If
+the config reads `process.env`, it needs the same variables here.
+
+The config can depend on `ctx.mode`. Flarestan evaluates it without a mode, with `development`,
+with `production` and as a preview, and a binding counts if any of them has it. Add modes of your own
+with `--mode staging`.
+
+If there is also a Wrangler file, it is ignored. If your `Env` is generated, generate it first:
+`npx cf workers types`.
 
 ### In a pipeline
 
@@ -45,20 +63,35 @@ npm ci
 npx flarestan workers/* --strict
 ```
 
-| Exit code | Meaning                                                          |
-| --------- | ---------------------------------------------------------------- |
-| 0         | passed                                                           |
-| 1         | problems found: errors, or also warnings with `--strict`         |
-| 2         | could not check, for example because there is no Wrangler config |
+| Exit code | Meaning                                                                   |
+| --------- | ------------------------------------------------------------------------- |
+| 0         | passed                                                                    |
+| 1         | problems found: errors, or also warnings with `--strict`                  |
+| 2         | could not check, for example because no `tsconfig.json` has the main file |
+
+If one of several folders cannot be checked, the others still are, and the exit code is 2.
 
 `--format json` prints `{ errors, warnings, findings }`. Each finding has `rule`, `severity`,
 `message`, `file`, `line` and `column`.
+
+### Ignoring a finding
+
+Put a comment on the line above it, with the rule and the reason:
+
+```ts
+// flarestan-ignore-next-line shared-promise -- settles without I/O
+ready ??= load()
+```
+
+It also works in the config, with `//` or `#`. Separate several rules with commas. A
+comment without a rule or a reason ignores nothing, and is reported as a warning (`ignore-comment`).
+So is one that has nothing left to ignore.
 
 ## Rules
 
 ### `undeclared-binding`
 
-The code uses `env.X`, but nothing in the Wrangler config creates `X`.
+The code uses `env.X`, but nothing in the config creates `X`.
 
 |                                    | `X: T`                        | `X?: T`                                  |
 | ---------------------------------- | ----------------------------- | ---------------------------------------- |
@@ -68,14 +101,20 @@ The code uses `env.X`, but nothing in the Wrangler config creates `X`.
 List your secrets in the config and the warning goes away:
 
 ```jsonc
-"secrets": { "required": ["API_KEY"] }
+"secrets": { "required": ["API_KEY"] } // wrangler.jsonc
+```
+
+```ts
+env: {
+  API_KEY: bindings.secret()
+} // cloudflare.config.ts
 ```
 
 Limits:
 
 - `env` is recognised by the name of its type: `Env`, or anything ending in `Env`, such as `MapEnv`.
   In a Hono app, the type of `c.env` can have any name, or none.
-- A binding counts as declared if any environment has it, not only the one you deploy.
+- A binding counts as declared if any environment or mode has it, not only the one you deploy.
 - Each missing binding is reported once, where it is first used.
 
 ### `missing-export`
@@ -87,6 +126,15 @@ The config points at something the main file doesn't export. Always an error.
 | `triggers.crons`               | a `scheduled` handler on the default export                                             |
 | `queues.consumers`             | a `queue` handler on the default export                                                 |
 | `durable_objects`, `workflows` | an exported class with that `class_name`, unless `script_name` points to another Worker |
+
+In `cloudflare.config.ts`, the same goes for `triggers` (scheduled, queue and email), for `exports`,
+and for bindings to the Worker itself.
+
+### `unchecked-main`
+
+The main file is JavaScript that no `tsconfig.json` includes, so the other rules cannot look at it.
+Always a warning. Include the file and set `"allowJs": true`. Build output, such as `dist/index.js`,
+is not reported.
 
 ### `request-data-in-global`
 
@@ -103,7 +151,8 @@ export default {
 }
 ```
 
-Adding to a module-level array is a warning. Entries stored under a key that comes from the request,
+The same goes for `globalThis` and for static fields of a class. Adding to a module-level array or
+`Set` is a warning. Entries stored under a key that comes from the request,
 such as `cache.set(url.pathname, body)`, are not reported.
 
 Limits: data is followed through local variables and into calls, but not through the parameters of
@@ -128,8 +177,10 @@ ctx.waitUntil(job.catch(() => jobs.delete(key))) // keeps this request alive unt
 
 ### `global-scope-io`
 
-`fetch()`, timers, cryptographic random values, the cache, or a `Response` with a body, outside a
-handler. The Worker does not start, or the promise always rejects.
+`fetch()`, timers, cryptographic random values, the cache, `Response.redirect()`, or a `Response`
+with a body, outside a handler. The Worker does not start, or the promise always rejects.
+
+Limits: functions are only checked if they are called on the spot, as in `(() => { ... })()`.
 
 ### `immutable-headers`
 
@@ -139,8 +190,10 @@ binding, the cache or `Response.redirect()`. The types allow it, the runtime thr
 ### `sql-interpolation`
 
 Request data is put into the text of a D1 or Durable Object SQL query instead of being bound.
-Numbers, fixed choices and lists of `?` are fine. Like `request-data-in-global`, it does not follow
-data through the parameters of your own functions.
+Numbers, fixed choices, lists of `?` and values checked against a fixed list are fine. Queries built
+in steps are followed, with `+=`, `push()` and `join()`, and so is a function that returns an object
+such as `{ sql, params }`. Other than that, it does not follow data through the parameters of your
+own functions, like `request-data-in-global`.
 
 ### `secret-in-vars`
 
@@ -153,7 +206,8 @@ If only a dependency reads it, the warning is wrong.
 
 ## How it works
 
-1. `src/worker.ts` loads the Wrangler config and opens the project with TypeScript 7.
+1. `src/config.ts` loads either kind of config into one shape, and `src/worker.ts` opens the project
+   with TypeScript 7.
 2. Each rule in `src/rules/` receives that `Worker` and returns findings.
 3. `src/cli.ts` prints them.
 

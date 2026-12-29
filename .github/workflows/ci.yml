@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Lint, types, tests and package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      # Installed in an empty project, to notice a file or dependency that is missing from it.
+      - name: Try the package
+        run: |
+          project=$(mktemp -d)
+          npm pack --ignore-scripts --pack-destination "$project"
+          cp -r test/fixtures/undeclared test/fixtures/cf-types "$project"
+          cd "$project"
+          npm init --yes
+          npm pkg set type=module # cloudflare.config.ts is one
+          # With only one of the two tools that can read a config, and then the other.
+          npm install ./flarestan-*.tgz wrangler
+          npx --no-install flarestan undeclared | grep -F '(undeclared-binding)'
+          npm uninstall wrangler
+          npm install cf
+          npx --no-install flarestan cf-types | grep -F '(request-data-in-global)'
+
+  oldest:
+    name: Oldest supported Node, Wrangler and cf
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.19.0 # `engines` in package.json
+          cache: npm
+      - run: npm ci
+      - name: Install the oldest Wrangler and cf that peerDependencies allows
+        run: |
+          oldest() { npm pkg get "peerDependencies.$1" | tr -d '"^'; }
+          npm install --no-save "wrangler@$(oldest wrangler)" "cf@$(oldest cf)" "@cloudflare/config@$(oldest cf)"
+      - run: npm test

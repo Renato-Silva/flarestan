@@ -4,6 +4,7 @@ interface Context {
 
 const jobs = new Map<string, Promise<string>>()
 const results = new Map<string, string>()
+const perRequest = new WeakMap<Request, Promise<string>>()
 let ready: Promise<string> | undefined
 let kept: Promise<string> | undefined
 let key: Promise<CryptoKey> | undefined
@@ -40,6 +41,7 @@ export default {
     ready ??= load('ready') // BAD warning
     jobs.set('inline', load('inline')) // BAD warning
 
+    perRequest.set(request, load('mine'))
     kept ??= load('kept')
     ctx.waitUntil(kept)
     key ??= crypto.subtle.importKey('raw', new Uint8Array(32), 'HMAC', false, ['sign'])

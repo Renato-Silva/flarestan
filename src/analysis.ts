@@ -1,20 +1,27 @@
 import {
-  type Expression,
-  type Identifier,
+  type BinaryExpression,
+  isArrayLiteralExpression,
+  isAsExpression,
   isAssignmentOperator,
   isAwaitExpression,
   isBinaryExpression,
   isBindingElement,
   isCallExpression,
+  isClassDeclaration,
   isElementAccessExpression,
   isFunctionLike,
   isIdentifier,
   isNonNullExpression,
+  isObjectBindingPattern,
+  isObjectLiteralExpression,
   isParameterDeclaration,
   isParenthesizedExpression,
   isPropertyAccessExpression,
+  isPropertyAssignment,
   isShorthandPropertyAssignment,
   isSourceFile,
+  isSpreadAssignment,
+  isSpreadElement,
   isVariableDeclaration,
   type Node,
 } from 'typescript/ast'
@@ -47,6 +54,22 @@ export function initializerOf(declaration: Node): Node | undefined {
   return isVariableDeclaration(node) ? node.initializer : undefined
 }
 
+/** What `x.name`, or a variable from `const { name } = x`, reads: the name, and `x`. */
+export function readProperty(
+  node: Node,
+  checker: Checker,
+): { object: Node; name: string } | undefined {
+  if (isPropertyAccessExpression(node)) return { object: node.expression, name: node.name.text }
+
+  const declaration = isIdentifier(node) ? declarationOf(node, checker) : undefined
+  if (!declaration || !isBindingElement(declaration)) return undefined
+  const variable = declaration.parent.parent
+  const key = declaration.propertyName ?? declaration.name
+  if (!isVariableDeclaration(variable) || !variable.initializer) return undefined
+  if (!isObjectBindingPattern(declaration.parent) || !key || !isIdentifier(key)) return undefined
+  return { object: variable.initializer, name: key.text }
+}
+
 /** Whether `node` names something the runtime provides, such as `fetch`, and not a local one. */
 export function isRuntimeGlobal(node: Node, name: string, checker: Checker): boolean {
   if (!isIdentifier(node) || node.text !== name) return false
@@ -66,20 +89,28 @@ export function unwrap(node: Node): Node {
   return inner
 }
 
-/** Whether a variable or parameter gets another value after it is declared. */
-export function isReassigned(declaration: Node, name: string, checker: Checker): boolean {
-  let found = false
+/** Every assignment to a variable or parameter after it is declared, also `+=`. */
+export function assignmentsTo(
+  declaration: Node,
+  name: string,
+  checker: Checker,
+): BinaryExpression[] {
+  const found: BinaryExpression[] = []
   const visit = (node: Node): void => {
-    if (found) return
     if (isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
       const { left } = node
-      found =
-        isIdentifier(left) && left.text === name && declarationOf(left, checker) === declaration
+      if (isIdentifier(left) && left.text === name && declarationOf(left, checker) === declaration)
+        found.push(node)
     }
     node.forEachChild(visit)
   }
   visit(declaration.getSourceFile())
   return found
+}
+
+/** Whether a variable or parameter gets another value after it is declared. */
+export function isReassigned(declaration: Node, name: string, checker: Checker): boolean {
+  return assignmentsTo(declaration, name, checker).length > 0
 }
 
 /** Code that changes a module-level variable. */
@@ -94,54 +125,108 @@ export interface GlobalWrite {
   values: readonly Node[]
 }
 
-/** Recognises `x = value`, `x.key = value`, `x.set(key, value)` and `x.push(value)`. */
+/**
+ * Recognises `x = value`, `x.key = value`, `({ x } = value)`, `Object.assign(x, value)`,
+ * `x.set(key, value)`, `x.push(value)` and `x.add(value)`.
+ */
 export function readGlobalWrite(node: Node, checker: Checker): GlobalWrite | undefined {
-  const write = readWrite(node)
-  const root = write && globalRoot(write.target, checker)
-  return root ? { ...write, root, global: root.text } : undefined
+  const write = readWrite(node, checker)
+  if (!write) return undefined
+  const { targets, ...rest } = write
+  const [found] = targets.flatMap((target) => globalRoot(target, checker) ?? [])
+  return found && { ...rest, ...found }
 }
 
 function readWrite(
   node: Node,
-): (Omit<GlobalWrite, 'global' | 'root'> & { target: Expression }) | undefined {
+  checker: Checker,
+): (Omit<GlobalWrite, 'global' | 'root'> & { targets: Node[] }) | undefined {
   if (isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind)) {
     const { left, right } = node
     const key = isElementAccessExpression(left) ? left.argumentExpression : undefined
-    return { target: left, how: 'assign', key, values: [right] }
+    return { targets: assignedTo(left), how: 'assign', key, values: [right] }
   }
   if (isCallExpression(node) && isPropertyAccessExpression(node.expression)) {
     const target = node.expression.expression
     const method = node.expression.name.text
-    const [key, value] = node.arguments
-    if (method === 'set' && key && value) return { target, how: 'assign', key, values: [value] }
-    if (method === 'push' || method === 'unshift') {
-      return { target, how: 'add', values: node.arguments }
+    const [first, second] = node.arguments
+    if (method === 'set' && first && second) {
+      return { targets: [target], how: 'assign', key: first, values: [second] }
+    }
+    if (method === 'assign' && first && isRuntimeGlobal(target, 'Object', checker)) {
+      return { targets: [first], how: 'assign', values: node.arguments.slice(1) }
+    }
+    // Only a `Set`: what is in a `WeakSet` cannot be read back.
+    const isAdd = method === 'add' && typeName(target, checker) === 'Set'
+    if (isAdd || method === 'push' || method === 'unshift') {
+      return { targets: [target], how: 'add', values: node.arguments }
     }
   }
   return undefined
 }
 
-/** The module-level variable that `target` is, or is a part of. */
-function globalRoot(target: Expression, checker: Checker): Identifier | undefined {
-  let root: Node = target
-  while (isPropertyAccessExpression(root) || isElementAccessExpression(root)) root = root.expression
+/** What an assignment changes: `x` in `x = value`, and `x` and `y` in `({ x, a: [y] } = value)`. */
+function assignedTo(left: Node): Node[] {
+  const node = unwrap(left)
+  if (isArrayLiteralExpression(node)) return node.elements.flatMap(assignedTo)
+  if (isSpreadElement(node)) return assignedTo(node.expression)
+  if (isBinaryExpression(node)) return assignedTo(node.left) // with a default
+  if (!isObjectLiteralExpression(node)) return [node]
+  return node.properties.flatMap((property) => {
+    if (isPropertyAssignment(property)) return assignedTo(property.initializer)
+    if (isSpreadAssignment(property)) return assignedTo(property.expression)
+    return isShorthandPropertyAssignment(property) ? [property.name] : []
+  })
+}
+
+/** The module-level variable or class that `target` is, or is a part of. Also `globalThis.x`. */
+function globalRoot(
+  target: Node,
+  checker: Checker,
+): Pick<GlobalWrite, 'root' | 'global'> | undefined {
+  let root = target
+  let property: string | undefined
+  for (;;) {
+    if (isPropertyAccessExpression(root)) property = root.name.text
+    else if (isElementAccessExpression(root)) property = undefined
+    else if (
+      !isAsExpression(root) &&
+      !isNonNullExpression(root) &&
+      !isParenthesizedExpression(root)
+    )
+      break
+    root = root.expression
+  }
   if (!isIdentifier(root)) return undefined
 
   const declaration = declarationOf(root, checker)
-  // Variable declaration > declaration list > statement > file.
-  const isGlobal =
-    declaration &&
-    isVariableDeclaration(declaration) &&
-    isSourceFile(declaration.parent.parent.parent)
-  return isGlobal ? root : undefined
+  if (root.text === 'globalThis' && root !== target) {
+    const isOwn = declaration && !declaration.getSourceFile().isDeclarationFile
+    return isOwn ? undefined : { root, global: property ? `globalThis.${property}` : root.text }
+  }
+  if (!declaration) return undefined
+  const isGlobal = isClassDeclaration(declaration)
+    ? isSourceFile(declaration.parent) && root !== target // a static field
+    : // Variable declaration > declaration list > statement > file.
+      isVariableDeclaration(declaration) && isSourceFile(declaration.parent.parent.parent)
+  return isGlobal ? { root, global: root.text } : undefined
 }
 
-/** Whether `node` contains the incoming request, or a local variable made from it. */
-export function isRequestData(node: Node, checker: Checker, seen = new Set<Node>()): boolean {
+/**
+ * Whether `node` contains the incoming request, or a local variable made from it.
+ *
+ * @param sources Parameters that are known to get request data.
+ */
+export function isRequestData(
+  node: Node,
+  checker: Checker,
+  sources: ReadonlySet<Node> = new Set(),
+  seen = new Set<Node>(),
+): boolean {
   if (isFunctionLike(node)) return false // runs later, if at all
 
   if (isPropertyAccessExpression(node)) {
-    return isRequest(node, checker) || isRequestData(node.expression, checker, seen)
+    return isRequest(node, checker) || isRequestData(node.expression, checker, sources, seen)
   }
 
   if (isIdentifier(node)) {
@@ -150,18 +235,34 @@ export function isRequestData(node: Node, checker: Checker, seen = new Set<Node>
     seen.add(declaration)
 
     // Only a parameter: `new Request(...)` in a local variable is usually a cache key.
-    if (isParameterDeclaration(declaration)) return isRequest(node, checker)
+    if (isParameterDeclaration(declaration)) {
+      return sources.has(declaration) || isRequest(node, checker)
+    }
+    if (sources.has(parameterOf(declaration))) return true
     const source = initializerOf(declaration)
-    return source !== undefined && isRequestData(source, checker, seen)
+    return source !== undefined && isRequestData(source, checker, sources, seen)
   }
 
-  if (isShorthandPropertyAssignment(node)) return isRequestData(node.name, checker, seen)
+  if (isShorthandPropertyAssignment(node)) return isRequestData(node.name, checker, sources, seen)
 
   let found = false
   node.forEachChild((child) => {
-    found ||= isRequestData(child, checker, seen)
+    found ||= isRequestData(child, checker, sources, seen)
   })
   return found
+}
+
+/** The parameter that `{ a }` in `({ a }) => ...` belongs to, or the declaration itself. */
+function parameterOf(declaration: Node): Node {
+  let node = declaration
+  while (isBindingElement(node)) node = node.parent.parent
+  return isParameterDeclaration(node) ? node : declaration
+}
+
+/** Whether a value is stored in a `WeakMap` under the request itself, so only that one can find it. */
+export function isKeptPerRequest(write: GlobalWrite, checker: Checker): boolean {
+  if (!write.key || typeName(write.root, checker) !== 'WeakMap') return false
+  return isRequest(write.key, checker) && isRequestData(write.key, checker)
 }
 
 function isRequest(node: Node, checker: Checker): boolean {

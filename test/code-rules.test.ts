@@ -6,13 +6,13 @@ import { selectRules } from '../src/rules/index.ts'
 
 // Each fixture marks the lines its rule has to report. Every other line has to stay quiet.
 it.each([
-  ['request-data-in-global', 'globals', 7],
-  ['shared-io-object', 'shared-io', 5],
+  ['request-data-in-global', 'globals', 13],
+  ['shared-io-object', 'shared-io', 6],
   ['shared-promise', 'shared-promise', 3],
-  ['global-scope-io', 'global-scope', 6],
-  ['immutable-headers', 'headers', 7],
-  ['sql-interpolation', 'sql', 5],
-])('%s reports exactly the lines marked BAD', (rule, fixture, count) => {
+  ['global-scope-io', 'global-scope', 10],
+  ['immutable-headers', 'headers', 10],
+  ['sql-interpolation', 'sql', 19],
+])('%s reports exactly the lines marked BAD', async (rule, fixture, count) => {
   const folder = join(import.meta.dirname, 'fixtures', fixture)
   const lines = readFileSync(join(folder, 'src/index.ts'), 'utf8').split('\n')
   const expected = lines.flatMap((text, i) => {
@@ -21,5 +21,6 @@ it.each([
   })
 
   expect(expected).toHaveLength(count)
-  expect(check(folder, selectRules([rule])).map((f) => [f.line, f.severity])).toEqual(expected)
+  const found = await check(folder, selectRules([rule]))
+  expect(found.map((f) => [f.line, f.severity])).toEqual(expected)
 })
