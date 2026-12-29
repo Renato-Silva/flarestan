@@ -28,9 +28,11 @@ export function placeOf(node: Node, file: SourceFile): Place {
 /** Where the Wrangler config first says `text`, or its start if it does not. */
 export function placeInConfig(text: string, worker: Worker): Place {
   // In quotes first: `DB` is also a part of `"USERS_DB"`. TOML keys have no quotes.
-  const quoted = worker.configText.indexOf(`"${text}"`)
-  const index = quoted >= 0 ? quoted + 1 : worker.configText.indexOf(text)
-  const before = worker.configText.slice(0, Math.max(0, index))
+  // Comment lines are blanked, because they may mention it too.
+  const config = worker.configText.replace(/^[ \t]*(\/\/|#).*/gm, (line) => ' '.repeat(line.length))
+  const quoted = config.indexOf(`"${text}"`)
+  const index = quoted >= 0 ? quoted + 1 : config.indexOf(text)
+  const before = config.slice(0, Math.max(0, index))
   const lines = before.split('\n')
   return {
     file: worker.configPath,

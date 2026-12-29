@@ -1,0 +1,9 @@
+{
+  "name": "ignores",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "vars": {
+    // flarestan-ignore-next-line secret-in-vars, unused-binding -- "API_TOKEN" is a public demo token
+    "API_TOKEN": "demo"
+  }
+}

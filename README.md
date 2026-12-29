@@ -54,6 +54,19 @@ npx flarestan workers/* --strict
 `--format json` prints `{ errors, warnings, findings }`. Each finding has `rule`, `severity`,
 `message`, `file`, `line` and `column`.
 
+### Ignoring a finding
+
+Put a comment on the line above it, with the rule and the reason:
+
+```ts
+// flarestan-ignore-next-line shared-promise -- settles without I/O
+ready ??= load()
+```
+
+It also works in the Wrangler config, with `//` or `#`. Separate several rules with commas. A
+comment without a rule or a reason ignores nothing, and is reported as a warning (`ignore-comment`).
+So is one that has nothing left to ignore.
+
 ## Rules
 
 ### `undeclared-binding`
