@@ -57,7 +57,7 @@ it('still reports the other folders if one cannot be checked, and exits with 2',
     [cli, import.meta.dirname, worker],
     { encoding: 'utf8' },
   )
-  expect(stderr).toContain('No Wrangler config found')
+  expect(stderr).toContain('No cloudflare.config.ts or Wrangler config found')
   expect(stderr).toContain('1 folder could not be checked')
   expect(stdout).toContain('(undeclared-binding)')
   expect(stdout).toContain('1 error, 0 warnings')

@@ -1,6 +1,8 @@
+import { basename } from 'node:path'
 import { type Checker, SignatureKind, SymbolFlags, type Type, TypeFlags } from 'typescript/sync'
 import { type EnvAccess, findEnvAccesses } from '../env.ts'
 import { type Finding, placeOf, type Rule } from '../rule.ts'
+import type { Worker } from '../worker.ts'
 
 const name = 'undeclared-binding'
 
@@ -22,7 +24,7 @@ export const undeclaredBinding: Rule = {
 
     for (const access of findEnvAccesses(worker.files, worker.checker)) {
       if (worker.bindings.has(access.name) || seen.has(access.name)) continue
-      const problem = describe(access, worker.checker)
+      const problem = describe(access, worker)
       if (!problem) continue
       seen.add(access.name) // one missing binding is one problem, however often it is used
 
@@ -38,7 +40,7 @@ export const undeclaredBinding: Rule = {
 
 function describe(
   access: EnvAccess,
-  checker: Checker,
+  { checker, config }: Worker,
 ): Pick<Finding, 'severity' | 'message'> | undefined {
   const property = checker.getPropertyOfType(access.env, access.name)
   if (!property) return undefined // not in `Env` either: TypeScript reports that itself
@@ -46,11 +48,11 @@ function describe(
   const declared = checker.getTypeOfSymbol(property)
   const type = checker.getNonNullableType(declared)
   const optional = (property.flags & SymbolFlags.Optional) !== 0 || allowsUndefined(declared)
-  const missing = `env.${access.name} is not in the Wrangler config`
+  const missing = `env.${access.name} is not in ${basename(config.path)}`
 
   if (isPlain(type, checker)) {
     if (optional) return undefined
-    const hint = isString(type) ? '. If it is a secret, list it in secrets.required' : ''
+    const hint = isString(type) ? `. If it is a secret, ${config.secretAdvice.declare}` : ''
     return { severity: 'warning', message: missing + hint }
   }
   if (optional) return { severity: 'warning', message: missing }

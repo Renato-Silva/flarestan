@@ -6,12 +6,12 @@ import { undeclaredBinding } from '../src/rules/undeclared-binding.ts'
 const run = (name: string) =>
   check(join(import.meta.dirname, 'fixtures', name), [undeclaredBinding])
 
-it('accepts bindings and vars that are in the config', () => {
-  expect(run('declared')).toEqual([])
+it('accepts bindings and vars that are in the config', async () => {
+  expect(await run('declared')).toEqual([])
 })
 
-it('reports a binding that is not in the config', () => {
-  expect(run('undeclared')).toEqual([
+it('reports a binding that is not in the config', async () => {
+  expect(await run('undeclared')).toEqual([
     expect.objectContaining({
       rule: 'undeclared-binding',
       severity: 'error',
@@ -23,8 +23,8 @@ it('reports a binding that is not in the config', () => {
   ])
 })
 
-it('reports by type: a string could be a secret, anything else has to be configured', () => {
-  const found = run('severity').map((f) => [f.severity, f.message.split(' ')[0]])
+it('reports by type: a string could be a secret, anything else has to be configured', async () => {
+  const found = (await run('severity')).map((f) => [f.severity, f.message.split(' ')[0]])
   expect(found).toEqual([
     ['error', 'env.LIMITER'],
     ['warning', 'env.SECRET'],
@@ -33,8 +33,8 @@ it('reports by type: a string could be a secret, anything else has to be configu
   ])
 })
 
-it('finds every way of reading from env', () => {
-  const names = run('syntax').map((f) => f.message.split(' ')[0])
+it('finds every way of reading from env', async () => {
+  const names = (await run('syntax')).map((f) => f.message.split(' ')[0])
   expect(names.sort()).toEqual([
     'env.BRACKETS',
     'env.CHAINED',
@@ -47,8 +47,8 @@ it('finds every way of reading from env', () => {
   ])
 })
 
-it('knows the env of a Hono app, whatever its type is called', () => {
-  const found = run('hono').map((f) => [f.severity, f.message.split(' ')[0]])
+it('knows the env of a Hono app, whatever its type is called', async () => {
+  const found = (await run('hono')).map((f) => [f.severity, f.message.split(' ')[0]])
   expect(found.sort()).toEqual([
     ['error', 'env.DESTRUCTURED'],
     ['error', 'env.INLINE'],
@@ -57,6 +57,6 @@ it('knows the env of a Hono app, whatever its type is called', () => {
   ])
 })
 
-it('accepts a binding that only a named environment has', () => {
-  expect(run('environments')).toEqual([])
+it('accepts a binding that only a named environment has', async () => {
+  expect(await run('environments')).toEqual([])
 })

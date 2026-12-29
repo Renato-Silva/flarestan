@@ -12,7 +12,7 @@ it.each([
   ['global-scope-io', 'global-scope', 10],
   ['immutable-headers', 'headers', 10],
   ['sql-interpolation', 'sql', 19],
-])('%s reports exactly the lines marked BAD', (rule, fixture, count) => {
+])('%s reports exactly the lines marked BAD', async (rule, fixture, count) => {
   const folder = join(import.meta.dirname, 'fixtures', fixture)
   const lines = readFileSync(join(folder, 'src/index.ts'), 'utf8').split('\n')
   const expected = lines.flatMap((text, i) => {
@@ -21,5 +21,6 @@ it.each([
   })
 
   expect(expected).toHaveLength(count)
-  expect(check(folder, selectRules([rule])).map((f) => [f.line, f.severity])).toEqual(expected)
+  const found = await check(folder, selectRules([rule]))
+  expect(found.map((f) => [f.line, f.severity])).toEqual(expected)
 })

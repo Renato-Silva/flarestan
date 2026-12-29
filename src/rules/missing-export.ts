@@ -6,9 +6,8 @@ import {
   type Type,
   TypeFlags,
 } from 'typescript/sync'
-import type { Unstable_Config } from 'wrangler'
+import type { ConfigVariant } from '../config.ts'
 import { type Finding, placeInConfig, type Rule } from '../rule.ts'
-import type { Worker } from '../worker.ts'
 
 const name = 'missing-export'
 
@@ -18,11 +17,11 @@ export const missingExport: Rule = {
   check(worker): Finding[] {
     const findings = new Map<string, Finding>() // by message: environments repeat each other
 
-    for (const config of worker.configs) {
+    for (const variant of worker.config.variants) {
       // Plain JavaScript or a build output: nothing to compare with.
-      if (!worker.main || config.main !== worker.main.fileName) continue
+      if (!worker.main || variant.main !== worker.main.fileName) continue
 
-      for (const { near, message } of missing(config, worker.main, worker.checker)) {
+      for (const { near, message } of missing(variant, worker.main, worker.checker)) {
         findings.set(message, {
           rule: name,
           severity: 'error',
@@ -35,35 +34,25 @@ export const missingExport: Rule = {
   },
 }
 
-/** `near` is the text in the config that the finding should point at. */
-function missing(config: Unstable_Config, main: SourceFile, checker: Worker['checker']) {
-  const problems: { near: string; message: string }[] = []
+function missing(config: ConfigVariant, main: SourceFile, checker: Checker) {
   const module = checker.getSymbolAtLocation(main)
   const exports = module ? checker.getExportsOfModule(module) : []
+  const isExported = (name: string) => exports.some((symbol) => symbol.name === name)
 
-  const handlers = [
-    { handler: 'scheduled', near: 'crons', used: config.triggers.crons?.length },
-    { handler: 'queue', near: 'consumers', used: config.queues.consumers?.length },
+  return [
+    ...config.handlers
+      .filter((handler) => !hasHandler(exports, handler.name, checker))
+      .map(({ name, what, near }) => ({
+        near,
+        message: `The config has ${what}, but the default export has no ${name}() handler`,
+      })),
+    ...config.exports
+      .filter((needed) => !isExported(needed.name))
+      .map(({ name, what, near }) => ({
+        near,
+        message: `${what} ${name} is not exported from the main file`,
+      })),
   ]
-  for (const { handler, near, used } of handlers) {
-    if (used && !hasHandler(exports, handler, checker)) {
-      const message = `The config has ${near}, but the default export has no ${handler}() handler`
-      problems.push({ near, message })
-    }
-  }
-
-  const classes = [
-    ...config.durable_objects.bindings.map((b) => ({ kind: 'Durable Object', ...b })),
-    ...config.workflows.map((w) => ({ kind: 'Workflow', ...w })),
-  ]
-  for (const { kind, class_name, script_name } of classes) {
-    if (!class_name || (script_name && script_name !== config.name)) continue
-    if (!exports.some((symbol) => symbol.name === class_name)) {
-      const message = `${kind} class ${class_name} is not exported from the main file`
-      problems.push({ near: class_name, message })
-    }
-  }
-  return problems
 }
 
 function hasHandler(exports: readonly TsSymbol[], handler: string, checker: Checker): boolean {

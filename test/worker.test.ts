@@ -5,34 +5,36 @@ import { withWorker } from '../src/worker.ts'
 
 const fixture = (name: string) => join(import.meta.dirname, 'fixtures', name)
 
-it('reads binding names and source files', () => {
-  withWorker(fixture('declared'), (worker) => {
+it('reads binding names and source files', async () => {
+  await withWorker(fixture('declared'), (worker) => {
     expect([...worker.bindings].sort()).toEqual(['CACHE', 'GREETING'])
     expect(worker.files.map((f) => f.fileName)).toEqual([join(fixture('declared'), 'src/index.ts')])
   })
 })
 
-it('explains a missing config', () => {
-  expect(() => withWorker(import.meta.dirname, () => {})).toThrow('No Wrangler config found')
+it('explains a missing config', async () => {
+  await expect(withWorker(import.meta.dirname, () => {})).rejects.toThrow(
+    'No cloudflare.config.ts or Wrangler config found',
+  )
 })
 
 it.each(['tsconfig-references', 'tsconfig-nested'])(
   'finds the main file when the root tsconfig.json does not have it: %s',
-  (name) => {
-    withWorker(fixture(name), (worker) => {
+  async (name) => {
+    await withWorker(fixture(name), (worker) => {
       expect(worker.main?.fileName).toBe(join(fixture(name), 'worker/index.ts'))
       expect(worker.files).toEqual([worker.main])
     })
-    expect(check(fixture(name))).toMatchObject([{ rule: 'undeclared-binding', line: 7 }])
+    expect(await check(fixture(name))).toMatchObject([{ rule: 'undeclared-binding', line: 7 }])
   },
 )
 
-it('fails instead of passing when the main file would not be checked', () => {
-  expect(() => check(fixture('tsconfig-without-main'))).toThrow(
+it('fails instead of passing when the main file would not be checked', async () => {
+  await expect(check(fixture('tsconfig-without-main'))).rejects.toThrow(
     'worker/index.ts is not in any tsconfig.json',
   )
 })
 
-it('fails instead of passing when there are no files to check', () => {
-  expect(() => check(fixture('tsconfig-empty'))).toThrow('has no files to check')
+it('fails instead of passing when there are no files to check', async () => {
+  await expect(check(fixture('tsconfig-empty'))).rejects.toThrow('has no files to check')
 })

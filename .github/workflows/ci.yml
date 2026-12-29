@@ -35,15 +35,19 @@ jobs:
         run: |
           project=$(mktemp -d)
           npm pack --ignore-scripts --pack-destination "$project"
-          cp -r test/fixtures/declared test/fixtures/undeclared "$project"
+          cp -r test/fixtures/undeclared test/fixtures/cf-types "$project"
           cd "$project"
           npm init --yes
-          npm install ./flarestan-*.tgz
-          npx --no-install flarestan declared
+          npm pkg set type=module # cloudflare.config.ts is one
+          # With only one of the two tools that can read a config, and then the other.
+          npm install ./flarestan-*.tgz wrangler
           npx --no-install flarestan undeclared | grep -F '(undeclared-binding)'
+          npm uninstall wrangler
+          npm install cf
+          npx --no-install flarestan cf-types | grep -F '(request-data-in-global)'
 
   oldest:
-    name: Oldest supported Node and Wrangler
+    name: Oldest supported Node, Wrangler and cf
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -55,6 +59,8 @@ jobs:
           node-version: 22.19.0 # `engines` in package.json
           cache: npm
       - run: npm ci
-      - name: Install the oldest Wrangler that peerDependencies allows
-        run: npm install --no-save "wrangler@$(npm pkg get peerDependencies.wrangler | tr -d '"^')"
+      - name: Install the oldest Wrangler and cf that peerDependencies allows
+        run: |
+          oldest() { npm pkg get "peerDependencies.$1" | tr -d '"^'; }
+          npm install --no-save "wrangler@$(oldest wrangler)" "cf@$(oldest cf)" "@cloudflare/config@$(oldest cf)"
       - run: npm test

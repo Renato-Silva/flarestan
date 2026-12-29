@@ -13,24 +13,26 @@ Checks the Worker in each folder, or in the current one.
   -r, --rule <name>    Run only this rule. Can be repeated
       --format <name>  text (default) or json
       --strict         Fail on warnings too
+  -m, --mode <name>    Also evaluate cloudflare.config.ts with this mode. Can be repeated
   -h, --help           Show this help
   -v, --version        Show the version
 
 Exit codes: 0 passed, 1 problems found, 2 could not check`
 
 try {
-  process.exitCode = main()
+  process.exitCode = await main()
 } catch (error) {
   console.error(error instanceof Error ? error.message : error)
   process.exitCode = 2
 }
 
-function main(): number {
+async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       rule: { type: 'string', multiple: true, short: 'r', default: [] },
       format: { type: 'string', default: 'text' },
+      mode: { type: 'string', multiple: true, short: 'm', default: [] },
       strict: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
       version: { type: 'boolean', short: 'v', default: false },
@@ -55,7 +57,7 @@ function main(): number {
   let failed = 0
   for (const folder of folders) {
     try {
-      findings.push(...check(folder, rules))
+      findings.push(...(await check(folder, rules, values.mode)))
     } catch (error) {
       failed++ // the other folders still get their results
       console.error(`${folder}: ${error instanceof Error ? error.message : error}`)

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import {
   isCallExpression,
@@ -10,22 +10,12 @@ import {
   SyntaxKind,
 } from 'typescript/ast'
 import { API, type Checker, type Project } from 'typescript/sync'
-import {
-  unstable_convertConfigBindingsToStartWorkerBindings as configBindings,
-  unstable_readConfig as readConfig,
-  type Unstable_Config,
-} from 'wrangler'
+import { type Config, loadConfig } from './config.ts'
 
-/** What the rules see: the Wrangler config and the typed source code together. */
+/** What the rules see: the config and the typed source code together. */
 export interface Worker {
-  configPath: string
-  configText: string
-  /** The top-level config, then one for each named environment. */
-  configs: Unstable_Config[]
-  /**
-   * Every name the config puts on `env`: bindings, vars and required secrets, from the top level
-   * and from every named environment.
-   */
+  config: Config
+  /** Every name that any variant of the config puts on `env`. */
   bindings: Set<string>
   /** The file the config calls `main`, if it is part of the TypeScript project. */
   main: SourceFile | undefined
@@ -37,35 +27,36 @@ export interface Worker {
   checker: Checker
 }
 
-const CONFIG_FILES = ['wrangler.json', 'wrangler.jsonc', 'wrangler.toml']
-
-/** Loads the Worker in `dir` and runs `use` on it. The compiler process is closed afterwards. */
-export function withWorker<T>(dir: string, use: (worker: Worker) => T): T {
+/**
+ * Loads the Worker in `dir` and runs `use` on it. The compiler process is closed afterwards.
+ *
+ * @param modes More modes to evaluate `cloudflare.config.ts` with.
+ */
+export async function withWorker<T>(
+  dir: string,
+  use: (worker: Worker) => T,
+  modes: string[] = [],
+): Promise<T> {
   const root = resolve(dir)
-  const configPath = CONFIG_FILES.map((name) => join(root, name)).find(existsSync)
-  if (!configPath) throw new Error(`No Wrangler config found in ${root}`)
-
-  const read = (env?: string) => readConfig({ config: configPath, env }, { hideWarnings: true })
-  const config = read()
-  const configs = [config, ...(config.definedEnvironments ?? []).map(read)]
+  const config = await loadConfig(root, modes)
+  const mainPath = config.variants[0]?.main
 
   const api = new API()
   try {
-    const { program, checker } = openProject(api, root, config.main)
+    const { program, checker } = openProject(api, root, mainPath)
     const all = program
       .getSourceFileNames()
       .map((name) => program.getSourceFile(name))
       .filter((file) => file !== undefined)
       .filter((file) => !file.isDeclarationFile && !file.fileName.includes('/node_modules/'))
+      .filter((file) => file.fileName !== config.path)
 
     if (all.length === 0) throw new Error(`The tsconfig.json in ${root} has no files to check`)
 
-    const main = all.find((file) => file.fileName === config.main)
+    const main = all.find((file) => file.fileName === mainPath)
     return use({
-      configPath,
-      configText: readFileSync(configPath, 'utf8'),
-      configs,
-      bindings: new Set(configs.flatMap(bindingNames)),
+      config,
+      bindings: new Set(config.variants.flatMap((variant) => variant.bindings)),
       main,
       files: main ? all.filter(importedFrom(main, checker)) : all,
       checker,
@@ -112,14 +103,6 @@ function tsconfigsAbove(file: string, root: string): string[] {
     found.push(join(dir, 'tsconfig.json'))
   }
   return found
-}
-
-function bindingNames(config: Unstable_Config): string[] {
-  return [
-    ...Object.keys(configBindings(config) ?? {}),
-    ...Object.keys(config.vars),
-    ...(config.secrets?.required ?? []),
-  ]
 }
 
 /** Tells whether `main` imports a file, directly or through other files. */

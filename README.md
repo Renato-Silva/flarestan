@@ -1,7 +1,8 @@
 # Flarestan
 
 Static analysis that understands Cloudflare Workers. It reads your code, its types and your
-Wrangler config together, and reports where they disagree.
+config together, and reports where they disagree. The config can be `cloudflare.config.ts` or a
+Wrangler file.
 
 Unofficial project, not affiliated with Cloudflare. It is new and built with the help of AI: check
 what it reports before you act on it, and [open an issue](https://github.com/Renato-Silva/flarestan/issues)
@@ -14,13 +15,15 @@ npx flarestan
 
 ```
 src/index.ts:43:5  error  A Response is stored in the global "last". Its body can only be read by the request that made it: store the text or bytes instead  (shared-io-object)
-wrangler.jsonc:12:6  warning  CACHE is in the Wrangler config, but the code never uses it  (unused-binding)
+wrangler.jsonc:12:6  warning  CACHE is in wrangler.jsonc, but the code never uses it  (unused-binding)
 1 error, 1 warning
 ```
 
-It needs Node 22.19 or newer, Wrangler 4.80 or newer, and a `tsconfig.json` that includes your
-Worker: next to the Wrangler config, referenced from there, or closer to the Worker's main file. It
-uses the Wrangler your project already has, and brings its own TypeScript 7 without touching yours.
+It needs Node 22.19 or newer, and a `tsconfig.json` that includes your Worker: next to the config,
+referenced from there, or closer to the Worker's main file. To read the config, it uses what your
+project already has: `cf` 1.0 or newer for `cloudflare.config.ts`, or Wrangler 4.80 or newer for
+`wrangler.json`, `wrangler.jsonc` and `wrangler.toml`. It brings its own TypeScript 7 without touching
+yours.
 
 ## Usage
 
@@ -30,12 +33,25 @@ flarestan [folder...] [options]
   -r, --rule <name>    Run only this rule. Can be repeated
       --format <name>  text (default) or json
       --strict         Fail on warnings too
+  -m, --mode <name>    Also evaluate cloudflare.config.ts with this mode. Can be repeated
   -h, --help           Show this help
   -v, --version        Show the version
 ```
 
 Flarestan never runs your Worker. Every rule reads the code, the types and the config, so it needs
 no secrets, no network and no Cloudflare account.
+
+### `cloudflare.config.ts`
+
+This config is a program, so Flarestan runs it, like `cf` does. It still never runs your Worker. If
+the config reads `process.env`, it needs the same variables here.
+
+The config can depend on `ctx.mode`. Flarestan evaluates it without a mode, with `development`,
+with `production` and as a preview, and a binding counts if any of them has it. Add modes of your own
+with `--mode staging`.
+
+If there is also a Wrangler file, it is ignored. If your `Env` is generated, generate it first:
+`npx cf workers types`.
 
 ### In a pipeline
 
@@ -67,7 +83,7 @@ Put a comment on the line above it, with the rule and the reason:
 ready ??= load()
 ```
 
-It also works in the Wrangler config, with `//` or `#`. Separate several rules with commas. A
+It also works in the config, with `//` or `#`. Separate several rules with commas. A
 comment without a rule or a reason ignores nothing, and is reported as a warning (`ignore-comment`).
 So is one that has nothing left to ignore.
 
@@ -75,7 +91,7 @@ So is one that has nothing left to ignore.
 
 ### `undeclared-binding`
 
-The code uses `env.X`, but nothing in the Wrangler config creates `X`.
+The code uses `env.X`, but nothing in the config creates `X`.
 
 |                                    | `X: T`                        | `X?: T`                                  |
 | ---------------------------------- | ----------------------------- | ---------------------------------------- |
@@ -85,14 +101,20 @@ The code uses `env.X`, but nothing in the Wrangler config creates `X`.
 List your secrets in the config and the warning goes away:
 
 ```jsonc
-"secrets": { "required": ["API_KEY"] }
+"secrets": { "required": ["API_KEY"] } // wrangler.jsonc
+```
+
+```ts
+env: {
+  API_KEY: bindings.secret()
+} // cloudflare.config.ts
 ```
 
 Limits:
 
 - `env` is recognised by the name of its type: `Env`, or anything ending in `Env`, such as `MapEnv`.
   In a Hono app, the type of `c.env` can have any name, or none.
-- A binding counts as declared if any environment has it, not only the one you deploy.
+- A binding counts as declared if any environment or mode has it, not only the one you deploy.
 - Each missing binding is reported once, where it is first used.
 
 ### `missing-export`
@@ -104,6 +126,9 @@ The config points at something the main file doesn't export. Always an error.
 | `triggers.crons`               | a `scheduled` handler on the default export                                             |
 | `queues.consumers`             | a `queue` handler on the default export                                                 |
 | `durable_objects`, `workflows` | an exported class with that `class_name`, unless `script_name` points to another Worker |
+
+In `cloudflare.config.ts`, the same goes for `triggers` (scheduled, queue and email), for `exports`,
+and for bindings to the Worker itself.
 
 ### `unchecked-main`
 
@@ -181,7 +206,8 @@ If only a dependency reads it, the warning is wrong.
 
 ## How it works
 
-1. `src/worker.ts` loads the Wrangler config and opens the project with TypeScript 7.
+1. `src/config.ts` loads either kind of config into one shape, and `src/worker.ts` opens the project
+   with TypeScript 7.
 2. Each rule in `src/rules/` receives that `Worker` and returns findings.
 3. `src/cli.ts` prints them.
 

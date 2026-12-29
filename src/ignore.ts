@@ -30,7 +30,7 @@ export function applyIgnores(
 ): Finding[] {
   const ignores = [
     ...worker.files.flatMap((file) => findIgnores(file.fileName, file.text)),
-    ...findIgnores(worker.configPath, worker.configText),
+    ...findIgnores(worker.config.path, worker.config.text),
   ]
   const used = new Map<Ignore, Set<string>>()
   const kept = findings.filter((finding) => {

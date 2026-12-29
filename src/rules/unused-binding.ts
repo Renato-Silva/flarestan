@@ -1,3 +1,4 @@
+import { basename } from 'node:path'
 import {
   isIdentifier,
   isPropertySignatureDeclaration,
@@ -29,7 +30,7 @@ export const unusedBinding: Rule = {
       .map((binding) => ({
         rule: name,
         severity: 'warning',
-        message: `${binding} is in the Wrangler config, but the code never uses it`,
+        message: `${binding} is in ${basename(worker.config.path)}, but the code never uses it`,
         ...placeInConfig(binding, worker),
       }))
   },

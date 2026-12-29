@@ -15,10 +15,10 @@ const GENERATED = /(^|[\\/])(dist|build|out|node_modules|\.[^\\/.][^\\/]*)[\\/]/
 export const uncheckedMain: Rule = {
   name,
   check(worker): Finding[] {
-    const [config] = worker.configs
-    if (worker.main || !config?.main || config.build.command || !existsSync(config.main)) return []
+    const [config] = worker.config.variants
+    if (worker.main || !config?.main || config.hasBuild || !existsSync(config.main)) return []
 
-    const main = relative(dirname(worker.configPath), config.main)
+    const main = relative(dirname(worker.config.path), config.main)
     if (GENERATED.test(main)) return []
     return [
       {
