@@ -15,7 +15,7 @@ npx flarestan
 ```
 src/index.ts:43:5  error  A Response is stored in the global "last". Its body can only be read by the request that made it: store the text or bytes instead  (shared-io-object)
 wrangler.jsonc:12:6  warning  CACHE is in the Wrangler config, but the code never uses it  (unused-binding)
-1 errors, 1 warnings
+1 error, 1 warning
 ```
 
 It needs Node 22.19 or newer, Wrangler 4.80 or newer, and a `tsconfig.json` that includes your
@@ -30,6 +30,8 @@ flarestan [folder...] [options]
   -r, --rule <name>    Run only this rule. Can be repeated
       --format <name>  text (default) or json
       --strict         Fail on warnings too
+  -h, --help           Show this help
+  -v, --version        Show the version
 ```
 
 Flarestan never runs your Worker. Every rule reads the code, the types and the config, so it needs
@@ -50,6 +52,8 @@ npx flarestan workers/* --strict
 | 0         | passed                                                                    |
 | 1         | problems found: errors, or also warnings with `--strict`                  |
 | 2         | could not check, for example because no `tsconfig.json` has the main file |
+
+If one of several folders cannot be checked, the others still are, and the exit code is 2.
 
 `--format json` prints `{ errors, warnings, findings }`. Each finding has `rule`, `severity`,
 `message`, `file`, `line` and `column`.

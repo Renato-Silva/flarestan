@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
+import packageJson from '../package.json' with { type: 'json' }
 
 const cli = join(import.meta.dirname, '../src/cli.ts')
 // This fixture has an undeclared binding and nothing else wrong.
@@ -50,8 +51,27 @@ it('fails on warnings only when asked to', () => {
   expect(only('--strict')).toBe(1)
 })
 
-it('exits with 2 if any folder cannot be checked', () => {
-  const { status, stderr } = run(import.meta.dirname)
+it('still reports the other folders if one cannot be checked, and exits with 2', () => {
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    [cli, import.meta.dirname, worker],
+    { encoding: 'utf8' },
+  )
   expect(stderr).toContain('No Wrangler config found')
+  expect(stderr).toContain('1 folder could not be checked')
+  expect(stdout).toContain('(undeclared-binding)')
+  expect(stdout).toContain('1 error, 0 warnings')
   expect(status).toBe(2)
+})
+
+it('does not print a result if nothing could be checked', () => {
+  const { status, stdout } = spawnSync(process.execPath, [cli, import.meta.dirname], {
+    encoding: 'utf8',
+  })
+  expect(stdout).toBe('')
+  expect(status).toBe(2)
+})
+
+it('prints the version in package.json', () => {
+  expect(run('--version').stdout.trim()).toBe(packageJson.version)
 })
