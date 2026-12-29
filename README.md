@@ -3,13 +3,24 @@
 Static analysis that understands Cloudflare Workers. It reads your code, its types and your
 Wrangler config together, and reports where they disagree.
 
-Unofficial project, not affiliated with Cloudflare. Early work: nothing is published yet.
+Unofficial project, not affiliated with Cloudflare. It is new and built with the help of AI: check
+what it reports before you act on it, and [open an issue](https://github.com/Renato-Silva/flarestan/issues)
+when it is wrong.
 
 ```sh
-npm install
-npm run flarestan -- ../path/to/worker
-npm test
+npm install --save-dev flarestan
+npx flarestan
 ```
+
+```
+src/index.ts:43:5  error  A Response is stored in the global "last". Its body can only be read by the request that made it: store the text or bytes instead  (shared-io-object)
+wrangler.jsonc:12:6  warning  CACHE is in the Wrangler config, but the code never uses it  (unused-binding)
+1 errors, 1 warnings
+```
+
+It needs Node 22.19 or newer, a `tsconfig.json` next to the Wrangler config, and Wrangler 4.80 or
+newer. It uses the Wrangler your project already has, and brings its own TypeScript 7 without
+touching yours.
 
 ## Usage
 
@@ -31,7 +42,7 @@ your project's dependencies first: the types come from there.
 
 ```sh
 npm ci
-flarestan workers/* --strict
+npx flarestan workers/* --strict
 ```
 
 | Exit code | Meaning                                                          |
@@ -42,12 +53,6 @@ flarestan workers/* --strict
 
 `--format json` prints `{ errors, warnings, findings }`. Each finding has `rule`, `severity`,
 `message`, `file`, `line` and `column`.
-
-## How it works
-
-1. `src/worker.ts` loads the Wrangler config and opens the project with TypeScript 7.
-2. Each rule in `src/rules/` receives that `Worker` and returns findings.
-3. `src/cli.ts` prints them.
 
 ## Rules
 
@@ -146,11 +151,25 @@ A var is named like a secret, or its value contains a password or private key. A
 The config creates a binding, var or required secret that the code never mentions. Always a warning.
 If only a dependency reads it, the warning is wrong.
 
+## How it works
+
+1. `src/worker.ts` loads the Wrangler config and opens the project with TypeScript 7.
+2. Each rule in `src/rules/` receives that `Worker` and returns findings.
+3. `src/cli.ts` prints them.
+
 ## How the rules are tested
 
 Each code rule has a fixture where the lines it has to report are marked `// BAD`, and every other
 line has to stay quiet. `test/runtime.test.ts` runs small Workers in workerd, the real runtime, to
 prove that what the rules call an error does fail.
+
+## Working on it
+
+```sh
+npm install
+npm test
+npm run flarestan -- ../path/to/worker
+```
 
 ## License
 
