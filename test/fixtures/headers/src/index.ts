@@ -22,6 +22,17 @@ export default {
     const redirect = Response.redirect('https://example.com')
     redirect.headers.set('x', '1') // BAD error
 
+    const { headers: incoming } = request
+    incoming.set('x', '1') // BAD error
+    const fetched = response.headers
+    fetched.set('x', '1') // BAD error
+    const either = cached ?? (await fetch('https://example.com'))
+    either.headers.set('x', '1') // BAD error
+
+    const { headers: copied } = new Request(request)
+    copied.set('x', '1')
+    const fallback = cached ?? new Response('none')
+    fallback.headers.set('x', '1')
     const copy = new Response(response.body, response)
     copy.headers.set('x', '1')
     let replaced = await fetch('https://example.com')

@@ -120,7 +120,8 @@ export default {
 }
 ```
 
-Adding to a module-level array is a warning. Entries stored under a key that comes from the request,
+The same goes for `globalThis` and for static fields of a class. Adding to a module-level array or
+`Set` is a warning. Entries stored under a key that comes from the request,
 such as `cache.set(url.pathname, body)`, are not reported.
 
 Limits: data is followed through local variables and into calls, but not through the parameters of
@@ -145,8 +146,10 @@ ctx.waitUntil(job.catch(() => jobs.delete(key))) // keeps this request alive unt
 
 ### `global-scope-io`
 
-`fetch()`, timers, cryptographic random values, the cache, or a `Response` with a body, outside a
-handler. The Worker does not start, or the promise always rejects.
+`fetch()`, timers, cryptographic random values, the cache, `Response.redirect()`, or a `Response`
+with a body, outside a handler. The Worker does not start, or the promise always rejects.
+
+Limits: functions are only checked if they are called on the spot, as in `(() => { ... })()`.
 
 ### `immutable-headers`
 

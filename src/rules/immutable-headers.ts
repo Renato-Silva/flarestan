@@ -1,9 +1,12 @@
 import {
+  isBinaryExpression,
   isCallExpression,
   isIdentifier,
   isParameterDeclaration,
   isPropertyAccessExpression,
+  isVariableDeclaration,
   type Node,
+  SyntaxKind,
 } from 'typescript/ast'
 import type { Checker } from 'typescript/sync'
 import {
@@ -11,6 +14,7 @@ import {
   initializerOf,
   isReassigned,
   isRuntimeGlobal,
+  readProperty,
   typeName,
   unwrap,
 } from '../analysis.ts'
@@ -29,7 +33,7 @@ export const immutableHeaders: Rule = {
   check(worker): Finding[] {
     const findings: Finding[] = []
     visitAll(worker, (node, file) => {
-      const owner = headersOwner(node)
+      const owner = headersOwner(node, worker.checker)
       const kind = owner && immutable(owner, worker.checker)
       if (!kind) return
       findings.push({
@@ -45,12 +49,21 @@ export const immutableHeaders: Rule = {
   },
 }
 
-/** `x` in `x.headers.set(...)`. */
-function headersOwner(node: Node): Node | undefined {
+/** `x` in `x.headers.set(...)`, also if a variable holds the headers of `x`. */
+function headersOwner(node: Node, checker: Checker): Node | undefined {
   if (!isCallExpression(node) || !isPropertyAccessExpression(node.expression)) return undefined
-  const { expression: headers, name: method } = node.expression
-  if (!CHANGES.has(method.text) || !isPropertyAccessExpression(headers)) return undefined
-  return headers.name.text === 'headers' ? headers.expression : undefined
+  if (!CHANGES.has(node.expression.name.text)) return undefined
+
+  let headers = unwrap(node.expression.expression)
+  if (isIdentifier(headers)) {
+    const declaration = declarationOf(headers, checker)
+    if (!declaration || isReassigned(declaration, headers.text, checker)) return undefined
+    if (isVariableDeclaration(declaration) && declaration.initializer) {
+      headers = unwrap(declaration.initializer) // const h = x.headers
+    }
+  }
+  const read = readProperty(headers, checker)
+  return read?.name === 'headers' ? read.object : undefined
 }
 
 function immutable(owner: Node, checker: Checker): string | undefined {
@@ -66,6 +79,10 @@ function immutable(owner: Node, checker: Checker): string | undefined {
     return value && immutable(value, checker)
   }
 
+  // `(await cache.match(x)) ?? (await fetch(x))`: read-only if both are.
+  if (isBinaryExpression(node) && node.operatorToken.kind === SyntaxKind.QuestionQuestionToken) {
+    return immutable(node.left, checker) && immutable(node.right, checker)
+  }
   if (!isCallExpression(node)) return undefined
   const callee = node.expression
   if (isRuntimeGlobal(callee, 'fetch', checker)) return 'a fetched response'

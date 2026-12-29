@@ -6,11 +6,11 @@ import { selectRules } from '../src/rules/index.ts'
 
 // Each fixture marks the lines its rule has to report. Every other line has to stay quiet.
 it.each([
-  ['request-data-in-global', 'globals', 7],
+  ['request-data-in-global', 'globals', 13],
   ['shared-io-object', 'shared-io', 6],
   ['shared-promise', 'shared-promise', 3],
-  ['global-scope-io', 'global-scope', 6],
-  ['immutable-headers', 'headers', 7],
+  ['global-scope-io', 'global-scope', 10],
+  ['immutable-headers', 'headers', 10],
   ['sql-interpolation', 'sql', 19],
 ])('%s reports exactly the lines marked BAD', (rule, fixture, count) => {
   const folder = join(import.meta.dirname, 'fixtures', fixture)

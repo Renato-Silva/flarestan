@@ -4,7 +4,6 @@ import {
   isArrowFunction,
   isAsExpression,
   isBinaryExpression,
-  isBindingElement,
   isBlock,
   isCallExpression,
   isConditionalExpression,
@@ -14,7 +13,6 @@ import {
   isFunctionLike,
   isIdentifier,
   isIfStatement,
-  isObjectBindingPattern,
   isObjectLiteralExpression,
   isPrefixUnaryExpression,
   isPropertyAccessExpression,
@@ -36,6 +34,7 @@ import {
   initializerOf,
   isReassigned,
   isRequestData,
+  readProperty,
   typeName,
   unwrap,
 } from '../analysis.ts'
@@ -197,8 +196,14 @@ function returnedProperty(
   checker: Checker,
 ): { values: Node[]; parameters: readonly Node[] } | undefined {
   const read = readProperty(node, checker)
-  const call = read && unwrap(read.object)
-  if (!call || !isCallExpression(call)) return undefined
+  let call = read && unwrap(read.object)
+  if (call && isIdentifier(call)) {
+    const declaration = declarationOf(call, checker)
+    if (!declaration || !isVariableDeclaration(declaration)) return undefined
+    if (isReassigned(declaration, call.text, checker)) return undefined
+    call = declaration.initializer && unwrap(declaration.initializer)
+  }
+  if (!read || !call || !isCallExpression(call)) return undefined
 
   const callee = declarationOf(call.expression, checker)
   const fn = callee && isVariableDeclaration(callee) ? callee.initializer : callee
@@ -220,25 +225,6 @@ function returnedProperty(
     else return undefined
   }
   return values.length > 0 ? { values, parameters: fn.parameters } : undefined
-}
-
-/** The property that `x.name`, or a variable from `const { name } = x`, gets, and the value of `x`. */
-function readProperty(node: Node, checker: Checker): { object: Node; name: string } | undefined {
-  if (isPropertyAccessExpression(node)) {
-    const object = unwrap(node.expression)
-    if (!isIdentifier(object)) return { object, name: node.name.text }
-    const declaration = declarationOf(object, checker)
-    if (!declaration || !isVariableDeclaration(declaration)) return undefined
-    if (isReassigned(declaration, object.text, checker)) return undefined
-    return declaration.initializer && { object: declaration.initializer, name: node.name.text }
-  }
-  const declaration = isIdentifier(node) ? declarationOf(node, checker) : undefined
-  if (!declaration || !isBindingElement(declaration)) return undefined
-  const variable = declaration.parent.parent
-  const key = declaration.propertyName ?? declaration.name
-  if (!isVariableDeclaration(variable) || !variable.initializer) return undefined
-  if (!isObjectBindingPattern(declaration.parent) || !key || !isIdentifier(key)) return undefined
-  return { object: variable.initializer, name: key.text }
 }
 
 /** What a function returns: the expression of an arrow function, or that of each `return`. */
