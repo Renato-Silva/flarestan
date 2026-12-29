@@ -24,7 +24,7 @@ async function run(top: string, handler: string, requests = 1): Promise<string[]
   try {
     const results: string[] = []
     for (let i = 0; i < requests; i++) {
-      const response = await miniflare.dispatchFetch('http://localhost')
+      const response = await miniflare.dispatchFetch(`http://localhost/${i + 1}`)
       results.push(`${response.status} ${await response.text()}`)
     }
     return results
@@ -130,4 +130,34 @@ it.concurrent('immutable-headers: a copy can be changed', async () => {
 it.concurrent('request-data-in-global: the next request reads the data', async () => {
   const code = "const seen = user; user = seen ? 'second' : 'first'; return new Response(seen)"
   expect(await run('let user = null', code, 2)).toEqual(['200 ', '200 first'])
+})
+
+it.concurrent.each([
+  ['work()', 'no'],
+  ['void work()', 'no'],
+  ['work().catch(() => {})', 'no'],
+  ['[1].forEach(async () => { await work() })', 'no'],
+  ['ctx.waitUntil((async () => { work() })())', 'no'],
+  ['ctx.waitUntil(work())', 'yes'],
+  ['await work()', 'yes'],
+])('unfinished-work: after "%s", is the work done? %s', async (code, expected) => {
+  const top = `let done = 'no'
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    const work = async () => { await pause(50); done = 'yes' }`
+  const handler = `if (request.url.endsWith('/2')) { await pause(200); return new Response(done) }
+    ${code}; ${ok}`
+  expect(await run(top, handler, 2)).toEqual(['200 ok', `200 ${expected}`])
+})
+
+it.concurrent('unfinished-work: writing to the response goes on without await', async () => {
+  const code = `const { readable, writable } = new TransformStream()
+    const writer = writable.getWriter()
+    const pump = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      await writer.write(new TextEncoder().encode('streamed'))
+      await writer.close()
+    }
+    pump()
+    return new Response(readable)`
+  expect(await run('', code)).toEqual(['200 streamed'])
 })
