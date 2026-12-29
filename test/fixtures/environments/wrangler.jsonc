@@ -1,0 +1,9 @@
+{
+  "name": "environments",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "env": {
+    "staging": { "kv_namespaces": [{ "binding": "CACHE", "id": "test" }] },
+    "production": { "vars": { "GREETING": "Hello" } }
+  }
+}

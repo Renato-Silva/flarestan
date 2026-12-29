@@ -1,0 +1,157 @@
+# Flarestan
+
+Static analysis that understands Cloudflare Workers. It reads your code, its types and your
+Wrangler config together, and reports where they disagree.
+
+Unofficial project, not affiliated with Cloudflare. Early work: nothing is published yet.
+
+```sh
+npm install
+npm run flarestan -- ../path/to/worker
+npm test
+```
+
+## Usage
+
+```
+flarestan [folder...] [options]
+
+  -r, --rule <name>    Run only this rule. Can be repeated
+      --format <name>  text (default) or json
+      --strict         Fail on warnings too
+```
+
+Flarestan never runs your Worker. Every rule reads the code, the types and the config, so it needs
+no secrets, no network and no Cloudflare account.
+
+### In a pipeline
+
+It is an ordinary command, so it works in any CI system, in a git hook or in an npm script. Install
+your project's dependencies first: the types come from there.
+
+```sh
+npm ci
+flarestan workers/* --strict
+```
+
+| Exit code | Meaning                                                          |
+| --------- | ---------------------------------------------------------------- |
+| 0         | passed                                                           |
+| 1         | problems found: errors, or also warnings with `--strict`         |
+| 2         | could not check, for example because there is no Wrangler config |
+
+`--format json` prints `{ errors, warnings, findings }`. Each finding has `rule`, `severity`,
+`message`, `file`, `line` and `column`.
+
+## How it works
+
+1. `src/worker.ts` loads the Wrangler config and opens the project with TypeScript 7.
+2. Each rule in `src/rules/` receives that `Worker` and returns findings.
+3. `src/cli.ts` prints them.
+
+## Rules
+
+### `undeclared-binding`
+
+The code uses `env.X`, but nothing in the Wrangler config creates `X`.
+
+|                                    | `X: T`                        | `X?: T`                                  |
+| ---------------------------------- | ----------------------------- | ---------------------------------------- |
+| A plain value: text, numbers, JSON | warning: it could be a secret | nothing: the type says it can be missing |
+| A binding: anything with methods   | error                         | warning                                  |
+
+List your secrets in the config and the warning goes away:
+
+```jsonc
+"secrets": { "required": ["API_KEY"] }
+```
+
+Limits:
+
+- `env` is recognised by the name of its type: `Env`, or anything ending in `Env`, such as `MapEnv`.
+  In a Hono app, the type of `c.env` can have any name, or none.
+- A binding counts as declared if any environment has it, not only the one you deploy.
+- Each missing binding is reported once, where it is first used.
+
+### `missing-export`
+
+The config points at something the main file doesn't export. Always an error.
+
+| Config                         | Needs                                                                                   |
+| ------------------------------ | --------------------------------------------------------------------------------------- |
+| `triggers.crons`               | a `scheduled` handler on the default export                                             |
+| `queues.consumers`             | a `queue` handler on the default export                                                 |
+| `durable_objects`, `workflows` | an exported class with that `class_name`, unless `script_name` points to another Worker |
+
+### `request-data-in-global`
+
+Data from a request is stored in a module-level variable. One isolate serves many requests, so
+another user's request can read it.
+
+```ts
+let user: User
+
+export default {
+  async fetch(request: Request) {
+    user = await getUser(request) // error
+  },
+}
+```
+
+Adding to a module-level array is a warning. Entries stored under a key that comes from the request,
+such as `cache.set(url.pathname, body)`, are not reported.
+
+Limits: data is followed through local variables and into calls, but not through the parameters of
+your own functions. In `save(await getUser(request))`, what `save` does with it is not checked.
+
+### `shared-io-object`
+
+A `Response` or `ReadableStream` is stored in a module-level variable. Its body belongs to the
+request that made it, and reading it in another one throws. Store the text or the bytes instead.
+
+### `shared-promise`
+
+A promise is stored in a module-level variable, usually so that requests share the work. If the
+request that started it ends first, the promise can never settle, and every request that awaits it
+fails. Always a warning, because it only happens when a request ends early.
+
+```ts
+const job = load(key)
+jobs.set(key, job)
+ctx.waitUntil(job.catch(() => jobs.delete(key))) // keeps this request alive until it is done
+```
+
+### `global-scope-io`
+
+`fetch()`, timers, cryptographic random values, the cache, or a `Response` with a body, outside a
+handler. The Worker does not start, or the promise always rejects.
+
+### `immutable-headers`
+
+`headers.set()`, `append()` or `delete()` on the incoming request, or on a response from `fetch()`, a
+binding, the cache or `Response.redirect()`. The types allow it, the runtime throws.
+
+### `sql-interpolation`
+
+Request data is put into the text of a D1 or Durable Object SQL query instead of being bound.
+Numbers, fixed choices and lists of `?` are fine. Like `request-data-in-global`, it does not follow
+data through the parameters of your own functions.
+
+### `secret-in-vars`
+
+A var is named like a secret, or its value contains a password or private key. Always a warning.
+
+### `unused-binding`
+
+The config creates a binding, var or required secret that the code never mentions. Always a warning.
+If only a dependency reads it, the warning is wrong.
+
+## How the rules are tested
+
+Each code rule has a fixture where the lines it has to report are marked `// BAD`, and every other
+line has to stay quiet. `test/runtime.test.ts` runs small Workers in workerd, the real runtime, to
+prove that what the rules call an error does fail.
+
+## License
+
+MIT

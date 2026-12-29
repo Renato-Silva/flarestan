@@ -1,0 +1,13 @@
+{
+  "name": "config-names",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "kv_namespaces": [{ "binding": "USED", "id": "test" }, { "binding": "UNUSED", "id": "test" }],
+  "vars": {
+    "API_KEY": "abc",
+    "DATABASE": "postgres://user:hunter2@example.com/db",
+    "TOKEN_URL": "https://example.com/token",
+    "PUBLIC_API_KEY": "abc",
+    "EMPTY_TOKEN": ""
+  }
+}

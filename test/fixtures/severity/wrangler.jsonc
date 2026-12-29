@@ -1,0 +1,6 @@
+{
+  "name": "severity",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "secrets": { "required": ["LISTED_SECRET"] }
+}

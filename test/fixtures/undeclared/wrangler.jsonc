@@ -1,0 +1,7 @@
+{
+  "name": "undeclared",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  // CACHE is missing on purpose.
+  "vars": { "GREETING": "Hello" }
+}

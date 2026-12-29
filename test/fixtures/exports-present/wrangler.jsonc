@@ -1,0 +1,16 @@
+{
+  "name": "exports",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "triggers": { "crons": ["0 * * * *"] },
+  "queues": { "consumers": [{ "queue": "emails" }] },
+  "workflows": [{ "name": "signup", "binding": "SIGNUP", "class_name": "Signup" }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "Room" },
+      { "name": "ELSEWHERE", "class_name": "Other", "script_name": "another-worker" }
+    ]
+  },
+  // The same problem in an environment is not reported twice.
+  "env": { "staging": { "triggers": { "crons": ["0 * * * *"] } } }
+}
