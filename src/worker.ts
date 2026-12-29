@@ -96,7 +96,7 @@ function openProject(api: API, root: string, main: string | undefined): Project 
 
   const [first] = opened.values()
   if (!first) throw new Error(`No tsconfig.json found in ${root}`)
-  // Plain JavaScript or a build output does not have to be in a project.
+  // A build output does not have to be in a project. For other JavaScript, see `unchecked-main`.
   if (main && /\.[cm]?tsx?$/.test(main) && existsSync(main)) {
     throw new Error(
       `${relative(root, main)} is not in any tsconfig.json of ${root}, so it cannot be checked`,

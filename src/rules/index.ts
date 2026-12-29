@@ -7,6 +7,7 @@ import { secretInVars } from './secret-in-vars.ts'
 import { sharedIoObject } from './shared-io-object.ts'
 import { sharedPromise } from './shared-promise.ts'
 import { sqlInterpolation } from './sql-interpolation.ts'
+import { uncheckedMain } from './unchecked-main.ts'
 import { undeclaredBinding } from './undeclared-binding.ts'
 import { unusedBinding } from './unused-binding.ts'
 
@@ -15,6 +16,7 @@ export const rules: Rule[] = [
   undeclaredBinding,
   unusedBinding,
   missingExport,
+  uncheckedMain,
   secretInVars,
   requestDataInGlobal,
   sharedIoObject,

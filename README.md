@@ -105,6 +105,12 @@ The config points at something the main file doesn't export. Always an error.
 | `queues.consumers`             | a `queue` handler on the default export                                                 |
 | `durable_objects`, `workflows` | an exported class with that `class_name`, unless `script_name` points to another Worker |
 
+### `unchecked-main`
+
+The main file is JavaScript that no `tsconfig.json` includes, so the other rules cannot look at it.
+Always a warning. Include the file and set `"allowJs": true`. Build output, such as `dist/index.js`,
+is not reported.
+
 ### `request-data-in-global`
 
 Data from a request is stored in a module-level variable. One isolate serves many requests, so
