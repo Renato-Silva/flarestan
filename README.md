@@ -89,6 +89,21 @@ So is one that has nothing left to ignore.
 
 ## Rules
 
+| Rule                                                | Reports                                                                     | Severity         |
+| --------------------------------------------------- | --------------------------------------------------------------------------- | ---------------- |
+| [`undeclared-binding`](#undeclared-binding)         | `env.X` in the code, but no `X` in the config                               | error or warning |
+| [`unused-binding`](#unused-binding)                 | A binding in the config that the code never uses                            | warning          |
+| [`missing-export`](#missing-export)                 | A handler or class that the config needs, but the main file does not export | error            |
+| [`unchecked-main`](#unchecked-main)                 | A JavaScript main file that no `tsconfig.json` includes                     | warning          |
+| [`secret-in-vars`](#secret-in-vars)                 | A password or key in a plain text var                                       | warning          |
+| [`request-data-in-global`](#request-data-in-global) | Data from one request that other requests can read                          | error or warning |
+| [`shared-io-object`](#shared-io-object)             | A `Response` or stream kept for other requests                              | error            |
+| [`shared-promise`](#shared-promise)                 | A promise kept for other requests                                           | warning          |
+| [`unfinished-work`](#unfinished-work)               | Work that is cut off when the response is sent                              | warning          |
+| [`global-scope-io`](#global-scope-io)               | `fetch()`, timers or random values outside a handler                        | error            |
+| [`immutable-headers`](#immutable-headers)           | Changes to headers that are read-only                                       | error            |
+| [`sql-interpolation`](#sql-interpolation)           | Request data in the text of a SQL query                                     | error            |
+
 ### `undeclared-binding`
 
 The code uses `env.X`, but nothing in the config creates `X`.
